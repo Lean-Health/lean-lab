@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600" fill="none">
+  <rect width="800" height="600" fill="#f4f4f5"/>
+  <rect x="50" y="50" width="700" height="500" rx="8" stroke="#d4d4d8" stroke-width="2" fill="none"/>
+  <text x="400" y="320" text-anchor="middle" fill="#71717a" font-family="system-ui,sans-serif" font-size="24">Slide placeholder</text>
+</svg>
