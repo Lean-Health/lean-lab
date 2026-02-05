@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { FolderOpen, Package, ZoomIn, ZoomOut, Camera, Sparkles, Download } from "lucide-react";
 import { Document, Packer, Paragraph, TextRun } from "docx";
 import { saveAs } from "file-saver";
@@ -16,7 +16,7 @@ interface Slide {
   id: string;
   stain_type: string;
   qr_code?: string | null;
-  image_url?: string | null;
+  image_url: string | null;
 }
 
 interface Block {
@@ -41,9 +41,6 @@ interface CaseData {
   specimens: Specimen[] | null;
 }
 
-const WSI_PLACEHOLDER =
-  "https://placehold.co/1200x800/2d4a6e/94a3b8?text=Whole+Slide+Image";
-
 function getSlideBadgeClass(stainType: string): string {
   const t = (stainType ?? "").toUpperCase();
   if (t === "HE" || t === "H&E") return "bg-blue-500/90 text-white hover:bg-blue-500";
@@ -63,9 +60,18 @@ export function DiagnosisClient({
 
   const specimens = caseData.specimens ?? [];
 
-  useEffect(() => {
-    console.log("FETCHED DATA:", caseData);
+  const allSlides = useMemo(() => {
+    return caseData?.specimens?.flatMap((s) =>
+      (s.blocks ?? []).flatMap((b) => b.slides ?? [])
+    ) ?? [];
   }, [caseData]);
+
+  useEffect(() => {
+    if (!selectedSlide && allSlides.length > 0) {
+      console.log("🚀 Auto-selecting first slide:", allSlides[0].id);
+      setSelectedSlide(allSlides[0]);
+    }
+  }, [allSlides, selectedSlide]);
 
   const handleSlideClick = (slide: Slide) => {
     setSelectedSlide(slide);
@@ -179,6 +185,8 @@ export function DiagnosisClient({
     )
     .join("\n\n");
 
+  console.log("SELECTED SLIDE:", selectedSlide);
+
   return (
     <div className="flex h-full flex-1 flex-col">
       <div className="flex items-center justify-between border-b px-4 py-2">
@@ -260,20 +268,21 @@ export function DiagnosisClient({
         </div>
 
         {/* Center: Slide Viewer */}
-        <div className="relative flex flex-col overflow-hidden bg-zinc-100 dark:bg-zinc-900">
-          <div className="relative flex flex-1 items-center justify-center p-4">
-            <img
-              src={
-                selectedSlide?.image_url ??
-                selectedSlide?.qr_code ??
-                WSI_PLACEHOLDER
-              }
-              alt={selectedSlide ? `Slide ${selectedSlide.stain_type}` : "WSI"}
-              className="max-h-full max-w-full object-contain"
-              onError={(e) => {
-                (e.target as HTMLImageElement).src = WSI_PLACEHOLDER;
-              }}
-            />
+        <div className="relative flex flex-1 flex-col overflow-hidden bg-black">
+          <div className="relative flex min-h-0 flex-1 items-center justify-center p-4">
+            {selectedSlide?.image_url ? (
+              <img
+                src={selectedSlide.image_url}
+                alt="Slide scan"
+                className="h-full w-full object-contain bg-black"
+                referrerPolicy="no-referrer"
+                crossOrigin="anonymous"
+              />
+            ) : (
+              <div className="flex h-full w-full flex-col items-center justify-center bg-blue-900/30 text-blue-200">
+                <span className="text-lg font-medium">Whole Slide Image (Placeholder)</span>
+              </div>
+            )}
           </div>
           <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 gap-2 rounded-lg border bg-white/90 p-2 shadow dark:bg-zinc-900/90">
             <Button variant="outline" size="icon-sm">

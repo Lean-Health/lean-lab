@@ -13,25 +13,23 @@ export default async function DiagnosisPage({
 
   const { data: caseData, error } = await supabase
     .from("cases")
-    .select(
-      `
-      *,
-      specimens (
+    .select(`
+  *,
+  specimens (
+    id,
+    specimen_type,
+    blocks (
+      id,
+      macro_description,
+      slides (
         id,
-        specimen_type,
-        blocks (
-          id,
-          macro_description,
-          slides (
-            id,
-            stain_type,
-            qr_code,
-            image_url
-          )
-        )
+        stain_type,
+        qr_code,
+        image_url
       )
-    `
     )
+  )
+`)
     .eq("id", id)
     .single();
 
@@ -42,10 +40,21 @@ export default async function DiagnosisPage({
     console.error("error.message:", error.message);
     console.error("error.details:", error.details);
     console.error("error.hint:", error.hint);
+    const isConnectionError =
+      error.message?.toLowerCase().includes("fetch") ||
+      error.message?.toLowerCase().includes("network") ||
+      error.message?.toLowerCase().includes("connection");
     return (
       <div className="flex h-full items-center justify-center p-6">
-        <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-destructive">
+        <div className="max-w-md rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-destructive">
           <strong>Error:</strong> {error.message}
+          {isConnectionError && (
+            <ul className="mt-3 list-inside list-disc text-sm">
+              <li>Verifica che NEXT_PUBLIC_SUPABASE_URL e NEXT_PUBLIC_SUPABASE_ANON_KEY siano in .env.local</li>
+              <li>Controlla che il progetto Supabase non sia in pausa (Dashboard → Project Settings)</li>
+              <li>Verifica la connessione internet</li>
+            </ul>
+          )}
         </div>
       </div>
     );
