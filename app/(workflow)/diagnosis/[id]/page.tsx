@@ -8,32 +8,28 @@ export default async function DiagnosisPage({
 }) {
   const { id } = await params;
 
-  console.log("--- DEBUG DIAGNOSIS ---");
-  console.log("Searching for ID:", id);
-
-  const { data: caseData, error } = await supabase
+  const { data: rawCase, error } = await supabase
     .from("cases")
-    .select(`
-  *,
-  specimens (
-    id,
-    specimen_type,
-    blocks (
-      id,
-      macro_description,
-      slides (
-        id,
-        stain_type,
-        qr_code,
-        image_url
-      )
-    )
-  )
-`)
+    .select("*, blocks(*, slides(*))")
     .eq("id", id)
     .single();
 
-  console.log("FETCHED DATA:", caseData);
+  const caseData = rawCase
+    ? {
+        ...rawCase,
+        specimen_type: rawCase.specimen_type ?? null,
+        blocks: (rawCase.blocks ?? []).map(
+          (b: { slides?: Array<Record<string, unknown>> }) => ({
+            ...b,
+            slides: (b.slides ?? []).map((s: Record<string, unknown>) => ({
+              ...s,
+              image_url: s.digital_image_url ?? s.image_url ?? null,
+              qr_code: s.qr_code_string ?? s.qr_code ?? null,
+            })),
+          })
+        ),
+      }
+    : null;
 
   if (error) {
     console.error("Supabase error (stringified):", JSON.stringify(error, null, 2));
@@ -75,5 +71,9 @@ export default async function DiagnosisPage({
     );
   }
 
-  return <DiagnosisClient caseData={caseData} caseId={id} />;
+  return (
+    <div className="h-full min-h-0 overflow-hidden">
+      <DiagnosisClient caseData={caseData} caseId={id} />
+    </div>
+  );
 }

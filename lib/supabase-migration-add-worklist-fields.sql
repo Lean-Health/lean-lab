@@ -4,6 +4,7 @@
 ALTER TABLE cases ADD COLUMN IF NOT EXISTS priority TEXT;
 ALTER TABLE cases ADD COLUMN IF NOT EXISTS origin_department TEXT;
 ALTER TABLE cases ADD COLUMN IF NOT EXISTS date_received TIMESTAMPTZ;
+ALTER TABLE cases ADD COLUMN IF NOT EXISTS assigned_to TEXT;
 
 -- Backfill from existing columns if needed
 UPDATE cases SET origin_department = origin WHERE origin_department IS NULL AND origin IS NOT NULL;

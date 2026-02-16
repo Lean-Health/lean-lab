@@ -1,4 +1,5 @@
-import { AppSidebar } from "@/components/app-sidebar";
+import { WorkflowLayoutClient } from "@/components/workflow-layout-client";
+import { PathologistSidebar } from "@/components/workflow/PathologistSidebar";
 
 export default function WorkflowLayout({
   children,
@@ -6,11 +7,12 @@ export default function WorkflowLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex h-screen w-full">
-      <AppSidebar />
-      <main className="flex-1 overflow-auto bg-white dark:bg-zinc-950">
-        {children}
-      </main>
+    <div className="relative h-screen w-full">
+      <PathologistSidebar />
+      <div className="h-full pl-20">
+        <WorkflowLayoutClient>{children}</WorkflowLayoutClient>
+      </div>
     </div>
   );
 }
+
