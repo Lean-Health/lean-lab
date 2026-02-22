@@ -1,4 +1,4 @@
-// Lean Lab - Digital Pathology Workflow Types
+// LeanLab - Digital Pathology Workflow Types
 
 export type CaseStatus =
   | "registered"
@@ -8,9 +8,9 @@ export type CaseStatus =
   | "reported"
   | "archived";
 
-export type SlideStatus = "cut" | "scanned" | "reviewed";
+export type SlideStatus = "pending" | "cut" | "ready" | "scanned" | "reviewed";
 
-export type StainType = "HE" | "IHC" | "PAS";
+export type StainType = "HE" | "IHC" | "PAS" | "EVG" | "Fe";
 
 export type UserRole = "admin" | "pathologist" | "technician" | "secretary";
 
@@ -20,15 +20,17 @@ export interface Case {
   status: CaseStatus;
   origin?: string;
   created_at: string;
-  specimens: Specimen[];
+  request_url?: string | null;
+  specimens?: Specimen[];
 }
 
 export interface Specimen {
   id: string;
   case_id: string;
   label: string; // e.g. "A", "B"
+  description?: string | null;
   qr_code_string?: string;
-  blocks: Block[];
+  blocks?: Block[];
 }
 
 export interface Block {
@@ -43,8 +45,10 @@ export interface Block {
 export interface Slide {
   id: string;
   block_id: string;
+  label?: string | null;
   stain_type: StainType;
   qr_code_string?: string;
   digital_image_url?: string;
   status: SlideStatus;
+  created_at?: string;
 }

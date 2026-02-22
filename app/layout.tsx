@@ -15,7 +15,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Lean Lab — Digital Pathology Workflow",
+  title: "LeanLab — Digital Pathology Workflow",
   description: "Digital Pathology Workflow System (SaaS)",
 };
 

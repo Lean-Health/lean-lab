@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { DiagnosisClient } from "./diagnosis-client";
 
@@ -10,22 +11,34 @@ export default async function DiagnosisPage({
 
   const { data: rawCase, error } = await supabase
     .from("cases")
-    .select("*, blocks(*, slides(*))")
+    .select("*, specimens(*, blocks(*, slides(*)))")
     .eq("id", id)
-    .single();
+    .maybeSingle();
 
   const caseData = rawCase
     ? {
         ...rawCase,
         specimen_type: rawCase.specimen_type ?? null,
-        blocks: (rawCase.blocks ?? []).map(
-          (b: { slides?: Array<Record<string, unknown>> }) => ({
-            ...b,
-            slides: (b.slides ?? []).map((s: Record<string, unknown>) => ({
-              ...s,
-              image_url: s.digital_image_url ?? s.image_url ?? null,
-              qr_code: s.qr_code_string ?? s.qr_code ?? null,
-            })),
+        specimens: (rawCase.specimens ?? []).map(
+          (spec: {
+            blocks?: Array<{
+              label?: string;
+              slides?: Array<Record<string, unknown>>;
+            }>;
+          }) => ({
+            ...spec,
+            blocks: (spec.blocks ?? []).map(
+              (b: { label?: string; slides?: Array<Record<string, unknown>> }) => ({
+                ...b,
+                slides: (b.slides ?? []).map((s: Record<string, unknown>) => ({
+                  ...s,
+                  image_url: s.digital_image_url ?? s.image_url ?? null,
+                  qr_code: s.qr_code_string ?? s.qr_code ?? null,
+                  status: s.status ?? "cut",
+                  label: s.label ?? null,
+                })),
+              })
+            ),
           })
         ),
       }
@@ -58,15 +71,21 @@ export default async function DiagnosisPage({
 
   if (!caseData) {
     return (
-      <div className="flex h-full items-center justify-center p-6">
-        <div className="max-w-md rounded-lg border border-zinc-300 bg-zinc-50 p-4 text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
-          <p className="font-medium">Case {id} not found.</p>
+      <div className="flex h-full flex-col items-center justify-center gap-4 p-6">
+        <div className="max-w-md rounded-lg border border-zinc-300 bg-zinc-50 p-6 text-center text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
+          <p className="font-medium">
+            Case not found or not ready for diagnosis.
+          </p>
           <p className="mt-2 text-sm">
-            If the case exists in Supabase, Row Level Security (RLS) may be blocking reads. Run the policies in{" "}
-            <code className="rounded bg-zinc-200 px-1 dark:bg-zinc-800">lib/supabase-rls-policies.sql</code>{" "}
-            in the Supabase SQL Editor.
+            Please ensure the Micro stage is completed.
           </p>
         </div>
+        <Link
+          href="/dashboard"
+          className="rounded-full bg-zinc-800 px-5 py-2.5 text-sm font-medium text-zinc-200 hover:bg-zinc-700"
+        >
+          Back to Dashboard
+        </Link>
       </div>
     );
   }

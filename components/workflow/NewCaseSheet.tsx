@@ -1,10 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import QRCode from "react-qr-code";
+import { Upload, ScanLine, Loader2, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { extractDataFromPdf } from "@/app/actions/process-pdf";
+import { scanMedicalRequest } from "@/app/actions/scan-request";
 import {
   Sheet,
   SheetContent,
@@ -19,10 +23,28 @@ import { Inter } from "next/font/google";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
+interface ExistingSpecimen {
+  id?: string;
+  label: string;
+  description?: string | null;
+}
+
+interface ExistingCase {
+  id: string;
+  patient_name: string;
+  dob?: string | null;
+  specimen_type?: string | null;
+  specimens?: ExistingSpecimen[];
+  request_url?: string | null;
+  clinical_info?: string | null;
+  is_urgent?: boolean;
+}
+
 interface NewCaseSheetProps {
   isOpen: boolean;
   onClose: () => void;
   onSave: () => void;
+  existingCase?: ExistingCase | null;
 }
 
 const SPECIMEN_TYPES = [
@@ -33,7 +55,7 @@ const SPECIMEN_TYPES = [
   "Other",
 ];
 
-const BLOCK_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const SPECIMEN_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 function calculateAge(dob: string): number | null {
   if (!dob) return null;
@@ -82,7 +104,7 @@ function formatDob(dob: string): string {
 
 function printLabels(
   caseId: string,
-  blocks: string[],
+  specimenLabels: string[],
   patientName: string,
   dob: string
 ): void {
@@ -97,11 +119,11 @@ function printLabels(
   const safePatientName = escapeHtml(patientName || "—");
   const safeCaseId = escapeHtml(caseId);
 
-  const stickers = blocks
-    .map((block) => {
-      const fullLabel = `${caseId}-${block}`;
+  const stickers = specimenLabels
+    .map((label) => {
+      const fullLabel = `${caseId}-${label}`;
       const qrUrl = qrBase + encodeURIComponent(fullLabel);
-      const safeBlock = escapeHtml(block);
+      const safeLabel = escapeHtml(label);
       return `
         <div class="label-card">
           <img src="${qrUrl}" alt="" class="qr" />
@@ -109,7 +131,7 @@ function printLabels(
             <div class="row case-id">${safeCaseId}</div>
             <div class="row patient" title="${safePatientName}">${safePatientName}</div>
             <div class="row dob">${dobFormatted}</div>
-            <div class="row block-label">${safeBlock}</div>
+            <div class="row block-label">${safeLabel}</div>
           </div>
         </div>`;
     })
@@ -120,7 +142,7 @@ function printLabels(
 <html>
 <head>
   <meta charset="utf-8">
-  <title>Etichette Cassette - ${caseId}</title>
+  <title>Block Labels - ${caseId}</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
@@ -170,28 +192,201 @@ function printLabels(
   setTimeout(doPrint, 1500);
 }
 
-export function NewCaseSheet({ isOpen, onClose, onSave }: NewCaseSheetProps) {
+export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseSheetProps) {
   const [caseId, setCaseId] = useState("");
   const [name, setName] = useState("");
   const [surname, setSurname] = useState("");
   const [dob, setDob] = useState("");
   const [specimenType, setSpecimenType] = useState("");
-  const [numCassettes, setNumCassettes] = useState(1);
+  const [specimens, setSpecimens] = useState<{ label: string; description: string }[]>([
+    { label: "A", description: "" },
+  ]);
+  const [isUrgent, setIsUrgent] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [requestUrl, setRequestUrl] = useState<string | null>(null);
+  const [pdfToast, setPdfToast] = useState(false);
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const [clinicalNotes, setClinicalNotes] = useState("");
+  const [scanLoading, setScanLoading] = useState(false);
+  const [scanToast, setScanToast] = useState(false);
+  const [errorToast, setErrorToast] = useState<string | null>(null);
 
   const patientName = [name.trim(), surname.trim()].filter(Boolean).join(" ");
   const age = useMemo(() => calculateAge(dob), [dob]);
+  const isEditMode = Boolean(existingCase);
 
-  const cassetteCards = useMemo(() => {
-    return Array.from({ length: numCassettes }, (_, i) => ({
-      blockId: BLOCK_LETTERS[i] ?? String(i + 1),
-      label: caseId ? `${caseId}-${BLOCK_LETTERS[i] ?? i + 1}` : "—",
+  const specimenCards = useMemo(() => {
+    return specimens.map((s, i) => ({
+      label: caseId ? `${caseId}-${s.label}` : "—",
+      specimenLabel: s.label,
+      description: s.description,
     }));
-  }, [caseId, numCassettes]);
+  }, [caseId, specimens]);
 
   useEffect(() => {
-    if (isOpen) getNextCaseId().then(setCaseId);
-  }, [isOpen]);
+    if (isOpen && existingCase) {
+      setCaseId(existingCase.id);
+      const parts = (existingCase.patient_name ?? "").trim().split(/\s+/);
+      setName(parts[0] ?? "");
+      setSurname(parts.slice(1).join(" ") ?? "");
+      setDob(existingCase.dob ? String(existingCase.dob).slice(0, 10) : "");
+      setSpecimenType(existingCase.specimen_type ?? "");
+      setSpecimens(
+        (existingCase.specimens ?? []).length > 0
+          ? existingCase.specimens!.map((s) => ({
+              label: s.label ?? "",
+              description: s.description ?? "",
+            }))
+          : [{ label: "A", description: "" }]
+      );
+      setIsUrgent(Boolean(existingCase.is_urgent));
+      setRequestUrl(existingCase.request_url ?? null);
+      setClinicalNotes(existingCase.clinical_info ?? "");
+    } else if (isOpen && !existingCase) {
+      getNextCaseId().then(setCaseId);
+      setName("");
+      setSurname("");
+      setDob("");
+      setSpecimenType("");
+      setSpecimens([{ label: "A", description: "" }]);
+      setIsUrgent(false);
+      setRequestUrl(null);
+      setClinicalNotes("");
+    }
+  }, [isOpen, existingCase]);
+
+  const handleAiScan = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+
+      const lower = file.name.toLowerCase();
+      const isPdf = lower.endsWith(".pdf");
+      const isImage =
+        lower.endsWith(".jpg") ||
+        lower.endsWith(".jpeg") ||
+        lower.endsWith(".png") ||
+        lower.endsWith(".webp");
+
+      if (!isPdf && !isImage) {
+        alert("Please select a PDF or image (JPG, PNG, WebP).");
+        return;
+      }
+
+      setScanLoading(true);
+      try {
+        const path = `uploads/${Date.now()}_${file.name}`;
+        const { data: uploadData, error: uploadError } = await supabase.storage
+          .from("requests")
+          .upload(path, file, { contentType: file.type, upsert: false });
+
+        if (uploadError) {
+          console.error("Storage upload error:", uploadError);
+          alert("Upload failed: " + uploadError.message);
+          return;
+        }
+
+        const {
+          data: { publicUrl },
+        } = supabase.storage.from("requests").getPublicUrl(uploadData.path);
+        setRequestUrl(publicUrl);
+
+        const formData = new FormData();
+        formData.append("file", file);
+        const extracted = await scanMedicalRequest(formData);
+
+        if (extracted.patient_name) {
+          const parts = extracted.patient_name.trim().split(/\s+/);
+          if (parts.length >= 1 && !name.trim()) setName(parts[0] ?? "");
+          if (parts.length >= 2 && !surname.trim()) {
+            setSurname(parts.slice(1).join(" "));
+          } else if (parts.length === 1 && !surname.trim()) setSurname("");
+        }
+        if (extracted.dob && !dob) setDob(extracted.dob);
+        if (extracted.specimen_type && !specimenType) {
+          const match = SPECIMEN_TYPES.find(
+            (t) =>
+              t.toLowerCase() === extracted.specimen_type?.toLowerCase()
+          );
+          if (match) setSpecimenType(match);
+          else setSpecimenType(extracted.specimen_type);
+        }
+        if (extracted.clinical_notes) setClinicalNotes(extracted.clinical_notes);
+
+        setScanToast(true);
+        setTimeout(() => setScanToast(false), 3000);
+      } catch (err) {
+        console.error("AI scan error:", err);
+        const msg = err instanceof Error ? err.message : String(err);
+        const isQuota =
+          msg === "AI_QUOTA_EXCEEDED" ||
+          msg.includes("429") ||
+          msg.toLowerCase().includes("quota") ||
+          msg.toLowerCase().includes("resource exhausted");
+        if (isQuota) {
+          setErrorToast("⚠️ AI is busy (Quota Limit). Please wait 1 minute.");
+          setTimeout(() => setErrorToast(null), 5000);
+        } else {
+          alert(err instanceof Error ? err.message : "AI scan failed.");
+        }
+      } finally {
+        setScanLoading(false);
+        e.target.value = "";
+      }
+    },
+    [name, surname, dob, specimenType]
+  );
+
+  const handlePdfUpload = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      if (!file || !file.name.toLowerCase().endsWith(".pdf")) return;
+
+      setPdfLoading(true);
+      try {
+        const path = `uploads/${Date.now()}_${file.name}`;
+        const { data: uploadData, error: uploadError } = await supabase.storage
+          .from("requests")
+          .upload(path, file, { contentType: file.type, upsert: false });
+
+        if (uploadError) {
+          console.error("Storage upload error:", uploadError);
+          alert("Upload failed: " + uploadError.message);
+          return;
+        }
+
+        const {
+          data: { publicUrl },
+        } = supabase.storage.from("requests").getPublicUrl(uploadData.path);
+        setRequestUrl(publicUrl);
+
+        const formData = new FormData();
+        formData.append("file", file);
+        const extracted = await extractDataFromPdf(formData);
+
+        if (extracted.patientName) {
+          const parts = extracted.patientName.trim().split(/\s+/);
+          if (parts.length >= 1 && !name.trim()) setName(parts[0] ?? "");
+          if (parts.length >= 2 && !surname.trim()) {
+            setSurname(parts.slice(1).join(" "));
+          } else if (parts.length === 1 && !surname.trim()) {
+            setSurname("");
+          }
+        }
+        if (extracted.dob && !dob) setDob(extracted.dob);
+
+        setPdfToast(true);
+        setTimeout(() => setPdfToast(false), 3000);
+      } catch (err) {
+        console.error("PDF processing error:", err);
+        alert(err instanceof Error ? err.message : "PDF processing failed.");
+      } finally {
+        setPdfLoading(false);
+        e.target.value = "";
+      }
+    },
+    [name, surname, dob]
+  );
 
   const handleSubmit = async () => {
     if (!patientName.trim()) {
@@ -206,75 +401,145 @@ export function NewCaseSheet({ isOpen, onClose, onSave }: NewCaseSheetProps) {
       alert("Please select specimen type.");
       return;
     }
+    if (specimens.length === 0 || specimens.every((s) => !s.label.trim())) {
+      alert("Please add at least one specimen with a label.");
+      return;
+    }
 
     setSaving(true);
 
     try {
-      // Step A: Insert into cases (no specimens table)
-      const { data: newCase, error: caseError } = await supabase
-        .from("cases")
-        .insert({
-          id: caseId,
-          patient_name: patientName,
-          dob: dob || null,
-          specimen_type: specimenType,
-          specimen_count: numCassettes,
-          status: "registered",
-          created_at: new Date().toISOString(),
-        })
-        .select()
-        .single();
+      if (isEditMode) {
+        // UPDATE existing case
+        const { error: caseError } = await supabase
+          .from("cases")
+          .update({
+            patient_name: patientName,
+            dob: dob || null,
+            specimen_type: specimenType,
+            request_url: requestUrl || null,
+            clinical_info: clinicalNotes.trim() || null,
+            is_urgent: isUrgent,
+          })
+          .eq("id", caseId);
 
-      if (caseError) {
-        console.error(
-          "❌ SUPABASE CASE INSERT ERROR:",
-          JSON.stringify(caseError, null, 2)
-        );
-        alert("Case creation error: " + caseError.message);
-        setSaving(false);
-        return;
+        if (caseError) {
+          console.error(
+            "❌ SUPABASE CASE UPDATE ERROR:",
+            JSON.stringify(caseError, null, 2)
+          );
+          alert("Update error: " + caseError.message);
+          setSaving(false);
+          return;
+        }
+
+        // Replace specimens: delete existing, insert new
+        const { error: deleteError } = await supabase
+          .from("specimens")
+          .delete()
+          .eq("case_id", caseId);
+
+        if (deleteError) {
+          console.error("Specimens delete error:", deleteError);
+        }
+
+        const specimensToInsert = specimens
+          .filter((s) => s.label.trim())
+          .map((s) => ({
+            case_id: caseId,
+            label: s.label.trim(),
+            description: s.description.trim() || null,
+          }));
+
+        if (specimensToInsert.length > 0) {
+          const { error: specimensError } = await supabase
+            .from("specimens")
+            .insert(specimensToInsert);
+
+          if (specimensError) {
+            console.error("Specimens insert error:", specimensError);
+            alert("Specimens update error: " + specimensError.message);
+            setSaving(false);
+            return;
+          }
+        }
+
+        const specimenLabels = specimens
+          .filter((s) => s.label.trim())
+          .map((s) => s.label.trim());
+        if (specimenLabels.length > 0) {
+          printLabels(caseId, specimenLabels, patientName, dob || "");
+        }
+
+        onSave();
+        onClose();
+      } else {
+        // INSERT new case
+        const { data: newCase, error: caseError } = await supabase
+          .from("cases")
+          .insert({
+            id: caseId,
+            patient_name: patientName,
+            dob: dob || null,
+            specimen_type: specimenType,
+            status: "registered",
+            request_url: requestUrl || null,
+            clinical_info: clinicalNotes.trim() || null,
+            is_urgent: isUrgent,
+            created_at: new Date().toISOString(),
+          })
+          .select()
+          .single();
+
+        if (caseError) {
+          console.error(
+            "❌ SUPABASE CASE INSERT ERROR:",
+            JSON.stringify(caseError, null, 2)
+          );
+          alert("Case creation error: " + caseError.message);
+          setSaving(false);
+          return;
+        }
+
+        const insertedCaseId = (newCase?.id ?? caseId) as string;
+
+        const specimensToInsert = specimens
+          .filter((s) => s.label.trim())
+          .map((s) => ({
+            case_id: insertedCaseId,
+            label: s.label.trim(),
+            description: s.description.trim() || null,
+          }));
+
+        const { error: specimensError } = await supabase
+          .from("specimens")
+          .insert(specimensToInsert);
+
+        if (specimensError) {
+          console.error(
+            "❌ SUPABASE SPECIMENS INSERT ERROR:",
+            JSON.stringify(specimensError, null, 2)
+          );
+          alert("Specimens error: " + specimensError.message);
+          setSaving(false);
+          return;
+        }
+
+        const specimenLabels = specimens
+          .filter((s) => s.label.trim())
+          .map((s) => s.label.trim());
+        printLabels(insertedCaseId, specimenLabels, patientName, dob || "");
+
+        onSave();
+        onClose();
+        setName("");
+        setSurname("");
+        setDob("");
+        setSpecimenType("");
+        setSpecimens([{ label: "A", description: "" }]);
+        setRequestUrl(null);
+        setClinicalNotes("");
       }
-
-      const insertedCaseId = (newCase?.id ?? caseId) as string;
-
-      // Step B: Insert into blocks (use case_id from Step A)
-      const blocksArray = Array.from({ length: numCassettes }, (_, i) => {
-        const blockLabel = `${insertedCaseId}-${BLOCK_LETTERS[i] ?? i + 1}`;
-        return {
-          case_id: insertedCaseId,
-          block_label: blockLabel,
-          qr_code_data: blockLabel,
-          status: "pending",
-        };
-      });
-
-      const { error: blocksError } = await supabase
-        .from("blocks")
-        .insert(blocksArray);
-
-      if (blocksError) {
-        console.error(
-          "❌ SUPABASE BLOCKS INSERT ERROR:",
-          JSON.stringify(blocksError, null, 2)
-        );
-        alert("Blocks error: " + blocksError.message);
-        setSaving(false);
-        return;
-      }
-
-      const blockLabels = Array.from(
-        { length: numCassettes },
-        (_, i) => BLOCK_LETTERS[i] ?? String(i + 1)
-      );
-      printLabels(insertedCaseId, blockLabels, patientName, dob || "");
-
-      onSave();
-      onClose();
-      setName("");
-      setSurname("");
-      setDob("");
-      setSpecimenType("");
-      setNumCassettes(1);
     } catch (err: unknown) {
       console.error("❌ UNEXPECTED ERROR:", err);
       alert(err instanceof Error ? err.message : "Save error.");
@@ -295,13 +560,91 @@ export function NewCaseSheet({ isOpen, onClose, onSave }: NewCaseSheetProps) {
       >
         <SheetHeader className="border-b border-zinc-800 pb-4">
           <SheetTitle className="text-2xl font-bold tracking-tight text-zinc-50">
-            New Case
+            {isEditMode ? "Edit Case" : "New Case"}
           </SheetTitle>
-          <SheetDescription className="sr-only">New Case</SheetDescription>
+          <SheetDescription className="sr-only">
+            {isEditMode ? "Edit Case" : "New Case"}
+          </SheetDescription>
         </SheetHeader>
 
         <div className="flex-1 overflow-y-auto py-6">
           <div className="space-y-8">
+            {/* Case ID + Urgent */}
+            <section className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-zinc-800 bg-zinc-900/50 p-4">
+              <div className="space-y-1">
+                <Label className="text-xs text-zinc-500">Case ID</Label>
+                <p className="font-mono text-lg font-semibold text-zinc-100">
+                  {caseId || "—"}
+                </p>
+              </div>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={isUrgent}
+                  onChange={(e) => setIsUrgent(e.target.checked)}
+                  className="h-4 w-4 rounded border-zinc-600 bg-zinc-800 text-red-600 focus:ring-red-500/50"
+                />
+                <span className="text-sm font-medium text-zinc-300">Urgent</span>
+              </label>
+            </section>
+
+            {/* AI Scan - prominent at top */}
+            <section className="space-y-2">
+              <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-blue-600/60 bg-blue-950/30 py-6 transition-colors hover:border-blue-500 hover:bg-blue-950/50">
+                <ScanLine className="size-8 text-blue-400" />
+                <span className="text-sm font-medium text-blue-300">
+                  {scanLoading ? (
+                    <span className="flex items-center gap-2">
+                      <Loader2 className="size-4 animate-spin" />
+                      Reading handwriting...
+                    </span>
+                  ) : (
+                    "📄 Scan Request with AI"
+                  )}
+                </span>
+                <span className="text-xs text-zinc-500">
+                  PDF or Image (JPG, PNG, WebP)
+                </span>
+                <Input
+                  type="file"
+                  accept=".pdf,.jpg,.jpeg,.png,.webp"
+                  onChange={handleAiScan}
+                  disabled={scanLoading}
+                  className="hidden"
+                />
+              </label>
+              {scanToast && (
+                <p className="text-sm text-emerald-400">
+                  Data extracted! Form auto-filled.
+                </p>
+              )}
+            </section>
+
+            {/* PDF Import (regex fallback) */}
+            <section className="space-y-2">
+              <Label className="text-zinc-400">
+                Import Request (PDF)
+              </Label>
+              <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-zinc-700 bg-zinc-900/50 py-4 transition-colors hover:border-zinc-600 hover:bg-zinc-900">
+                <Upload className="size-6 text-zinc-500" />
+                <span className="text-xs text-zinc-400">
+                  {pdfLoading ? "Processing..." : "PDF (regex extraction)"}
+                </span>
+                <Input
+                  type="file"
+                  accept=".pdf"
+                  onChange={handlePdfUpload}
+                  disabled={pdfLoading}
+                  className="hidden"
+                />
+              </label>
+              {pdfToast && (
+                <p className="text-sm text-emerald-400">
+                  Data extracted from PDF!
+                </p>
+              )}
+            </section>
+
             {/* Patient */}
             <section className="space-y-4">
               <h3 className="text-sm font-semibold uppercase tracking-wider text-zinc-400">
@@ -355,10 +698,25 @@ export function NewCaseSheet({ isOpen, onClose, onSave }: NewCaseSheetProps) {
               </div>
             </section>
 
-            {/* Specimen */}
+            {/* Clinical Notes */}
+            <section className="space-y-2">
+              <Label htmlFor="clinicalNotes" className="text-zinc-400">
+                Clinical Notes
+              </Label>
+              <Textarea
+                id="clinicalNotes"
+                value={clinicalNotes}
+                onChange={(e) => setClinicalNotes(e.target.value)}
+                placeholder="Clinical question or diagnosis from request..."
+                rows={3}
+                className="border-zinc-800 bg-zinc-900 text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-700"
+              />
+            </section>
+
+            {/* Specimen Type */}
             <section className="space-y-4">
               <h3 className="text-sm font-semibold uppercase tracking-wider text-zinc-400">
-                Specimen
+                Specimen Type
               </h3>
               <div className="space-y-2">
                 <Label htmlFor="specimenType" className="text-zinc-400">
@@ -380,34 +738,102 @@ export function NewCaseSheet({ isOpen, onClose, onSave }: NewCaseSheetProps) {
               </div>
             </section>
 
-            {/* Blocks */}
+            {/* Specimens */}
             <section className="space-y-4">
               <h3 className="text-sm font-semibold uppercase tracking-wider text-zinc-400">
-                Blocks
+                Specimens
               </h3>
-              <div className="space-y-2">
-                <Label htmlFor="numCassettes" className="text-zinc-400">
-                  Block Count
-                </Label>
-                <Input
-                  id="numCassettes"
-                  type="number"
-                  min={1}
-                  max={20}
-                  value={numCassettes}
-                  onChange={(e) =>
-                    setNumCassettes(
-                      Math.max(1, Math.min(20, parseInt(e.target.value, 10) || 1))
-                    )
+              <div className="space-y-3">
+                {specimens.map((spec, i) => (
+                  <div
+                    key={i}
+                    className="flex gap-2 rounded-lg border border-zinc-700 bg-zinc-900/50 p-3"
+                  >
+                    <Input
+                      placeholder="Label (A, B...)"
+                      value={spec.label}
+                      onChange={(e) => {
+                        const next = [...specimens];
+                        next[i] = { ...next[i]!, label: e.target.value };
+                        setSpecimens(next);
+                      }}
+                      className="w-16 border-zinc-800 bg-zinc-900 text-zinc-100"
+                    />
+                    <Input
+                      placeholder="Description (e.g. Skin, Colon)"
+                      value={spec.description}
+                      onChange={(e) => {
+                        const next = [...specimens];
+                        next[i] = { ...next[i]!, description: e.target.value };
+                        setSpecimens(next);
+                      }}
+                      className="flex-1 border-zinc-800 bg-zinc-900 text-zinc-100"
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() =>
+                        setSpecimens((prev) =>
+                          prev.length > 1 ? prev.filter((_, j) => j !== i) : prev
+                        )
+                      }
+                      disabled={specimens.length <= 1}
+                      className="shrink-0 text-zinc-400 hover:text-red-400"
+                    >
+                      <Trash2 className="size-4" />
+                    </Button>
+                  </div>
+                ))}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    setSpecimens((prev) => [
+                      ...prev,
+                      {
+                        label: SPECIMEN_LETTERS[prev.length] ?? String(prev.length + 1),
+                        description: "",
+                      },
+                    ])
                   }
-                  className="w-24 border-zinc-800 bg-zinc-900 text-zinc-100 focus:border-zinc-700"
-                />
+                  className="w-full border-zinc-700 text-zinc-400 hover:bg-zinc-800"
+                >
+                  <Plus className="mr-2 size-4" />
+                  + Add Specimen
+                </Button>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                {cassetteCards.map((card) => (
+              {/* Case Master Label */}
+              <div className="space-y-2 pt-2">
+                <p className="text-xs font-medium uppercase tracking-wider text-zinc-500">
+                  Case Master Label
+                </p>
+                <div className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-white p-3 shadow-sm print:break-inside-avoid">
+                  <QRCode value={caseId || ""} size={56} level="M" />
+                  <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                    <p className="font-mono text-xs font-bold text-black truncate">
+                      {caseId || "—"}
+                    </p>
+                    <p
+                      className="text-sm font-medium text-black truncate"
+                      title={patientName || "—"}
+                    >
+                      {patientName || "—"}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-t border-zinc-800 pt-4 mt-4">
+                <p className="text-xs font-medium uppercase tracking-wider text-zinc-500 mb-3">
+                  Specimen Labels
+                </p>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                {specimenCards.map((card, i) => (
                   <div
-                    key={card.blockId}
+                    key={i}
                     className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-white p-3 shadow-sm print:break-inside-avoid"
                   >
                     <QRCode value={card.label} size={56} level="M" />
@@ -425,11 +851,12 @@ export function NewCaseSheet({ isOpen, onClose, onSave }: NewCaseSheetProps) {
                         {dob ? formatDob(dob) : "—"}
                       </p>
                       <p className="font-mono text-xl font-bold text-black text-right mt-1">
-                        {card.blockId}
+                        {card.specimenLabel}
                       </p>
                     </div>
                   </div>
                 ))}
+                </div>
               </div>
             </section>
           </div>
@@ -441,10 +868,19 @@ export function NewCaseSheet({ isOpen, onClose, onSave }: NewCaseSheetProps) {
             disabled={saving}
             className="w-full rounded-full bg-blue-600 py-6 text-base font-semibold text-white shadow-lg shadow-blue-600/25 hover:bg-blue-700"
           >
-            {saving ? "Saving..." : "Generate & Print Labels"}
+            {saving
+              ? "Saving..."
+              : isEditMode
+                ? "Save & Print Labels"
+                : "Generate & Print Labels"}
           </Button>
         </SheetFooter>
       </SheetContent>
+      {errorToast && (
+        <div className="fixed bottom-24 left-1/2 z-[200] -translate-x-1/2 rounded-xl border border-amber-500/50 bg-amber-950/95 px-6 py-3 text-sm font-medium text-amber-200 shadow-xl backdrop-blur-md">
+          {errorToast}
+        </div>
+      )}
     </Sheet>
   );
 }

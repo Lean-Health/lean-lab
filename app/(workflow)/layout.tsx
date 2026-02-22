@@ -1,5 +1,5 @@
 import { WorkflowLayoutClient } from "@/components/workflow-layout-client";
-import { PathologistSidebar } from "@/components/workflow/PathologistSidebar";
+import { RoleBasedSidebar } from "@/components/workflow/RoleBasedSidebar";
 
 export default function WorkflowLayout({
   children,
@@ -8,8 +8,8 @@ export default function WorkflowLayout({
 }) {
   return (
     <div className="relative h-screen w-full">
-      <PathologistSidebar />
-      <div className="h-full pl-20">
+      <RoleBasedSidebar />
+      <div className="h-full pl-20 print:pl-0">
         <WorkflowLayoutClient>{children}</WorkflowLayoutClient>
       </div>
     </div>

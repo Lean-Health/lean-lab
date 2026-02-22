@@ -1,7 +1,7 @@
 "use client";
 
 import type { ComponentType } from "react";
-import { useSearchParams } from "next/navigation";
+import { useSearchParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Plus, Scissors, Microscope, Users, Eye, Receipt } from "lucide-react";
@@ -191,7 +191,7 @@ function RoleDashboard({ role }: { role: string }) {
       { title: string; subtitle: string; Icon: ComponentType<{ className?: string }> }
     > = {
       acceptance: {
-        title: "Acceptance Station",
+        title: "Accessioning Station",
         subtitle: "Cases created today or registered",
         Icon: Plus,
       },
@@ -201,7 +201,7 @@ function RoleDashboard({ role }: { role: string }) {
         Icon: Scissors,
       },
       micro: {
-        title: "Micro Station",
+        title: "Lab Station",
         subtitle: "Cases ready for slide processing",
         Icon: Microscope,
       },
@@ -230,8 +230,18 @@ function RoleDashboard({ role }: { role: string }) {
     );
   }, [role]);
 
-  const getActionHref = (id: string) =>
-    `/diagnosis/${id}?role=${role}`;
+  const getActionHref = (id: string) => {
+    switch (role) {
+      case "macro":
+        return `/macro/${id}`;
+      case "micro":
+        return `/micro/${id}`;
+      case "pathologist":
+        return `/diagnosis/${id}?role=${role}`;
+      default:
+        return `/diagnosis/${id}?role=${role}`;
+    }
+  };
 
   const getActionLabel = () => {
     switch (role) {
@@ -456,7 +466,15 @@ function RoleDashboard({ role }: { role: string }) {
 
 export default function DashboardPage() {
   const searchParams = useSearchParams();
+  const router = useRouter();
   const role = searchParams.get("role");
+
+  // Redirect macro role to dedicated Macro Station page
+  useEffect(() => {
+    if (role === "macro") {
+      router.replace("/macro");
+    }
+  }, [role, router]);
 
   if (!role) {
     return (
@@ -464,7 +482,7 @@ export default function DashboardPage() {
         <p className="text-zinc-500">No role selected.</p>
         <Button asChild variant="outline" className="border-zinc-600">
           <Link href="/dashboard?role=acceptance">
-            Go to Acceptance Station
+            Go to Accessioning Station
           </Link>
         </Button>
       </div>
@@ -486,9 +504,18 @@ export default function DashboardPage() {
         <p className="text-zinc-500">Unknown role: {role}</p>
         <Button asChild variant="outline" className="border-zinc-600">
           <Link href="/dashboard?role=acceptance">
-            Go to Acceptance Station
+            Go to Accessioning Station
           </Link>
         </Button>
+      </div>
+    );
+  }
+
+  // Show loading while redirecting macro to /macro
+  if (role === "macro") {
+    return (
+      <div className="flex flex-1 items-center justify-center p-6">
+        <p className="text-zinc-500">Redirecting to Macro Station...</p>
       </div>
     );
   }

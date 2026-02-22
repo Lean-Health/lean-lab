@@ -1,0 +1,765 @@
+"use client";
+
+import { useEffect, useState, useCallback, useRef } from "react";
+import {
+  Box,
+  Layers,
+  Printer,
+  FileText,
+  CheckCircle,
+  Mic,
+  Sparkles,
+  X,
+  Check,
+  XCircle,
+  Plus,
+  Trash2,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
+import { supabase } from "@/lib/supabase";
+import { refineMacroDescriptionAction } from "@/app/actions/ai-polish";
+import { Inter } from "next/font/google";
+
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
+
+type SlideStain = "HE" | "PAS" | "EVG" | "Fe";
+
+interface Slide {
+  id: string;
+  block_id: string;
+  stain_type: string;
+  label?: string | null;
+  status?: string;
+  created_at?: string;
+}
+
+interface Block {
+  id: string;
+  label: string;
+  specimen_id: string;
+  slides?: Slide[];
+}
+
+interface Specimen {
+  id: string;
+  label: string;
+  blocks?: Block[];
+}
+
+const STAIN_BUTTONS: { stain: SlideStain; label: string }[] = [
+  { stain: "HE", label: "HE" },
+  { stain: "PAS", label: "PAS" },
+  { stain: "EVG", label: "EVG" },
+  { stain: "Fe", label: "Fe" },
+];
+
+function slideBadgeClasses(stain: string): string {
+  switch (stain.toUpperCase()) {
+    case "HE":
+      return "bg-pink-500/20 text-pink-300 border border-pink-500/30";
+    case "PAS":
+      return "bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-500/30";
+    case "EVG":
+      return "bg-purple-500/20 text-purple-300 border border-purple-500/30";
+    case "Fe":
+      return "bg-blue-500/20 text-blue-300 border border-blue-500/30";
+    default:
+      return "bg-zinc-500/20 text-zinc-300 border border-zinc-500/30";
+  }
+}
+
+function BlockItem({
+  block,
+  onAddSlide,
+  onDelete,
+  isDeleting,
+}: {
+  block: Block;
+  onAddSlide: (stain: SlideStain) => void;
+  onDelete: () => void;
+  isDeleting?: boolean;
+}) {
+  const [isRequestingSlide, setIsRequestingSlide] = useState(false);
+
+  const handleStainClick = (stain: SlideStain) => {
+    onAddSlide(stain);
+    setIsRequestingSlide(false);
+  };
+
+  return (
+    <div className="rounded-xl border border-zinc-500 bg-zinc-800/40 p-3">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1 rounded-lg border border-zinc-400 bg-white px-3 py-1.5 text-sm font-mono font-medium text-zinc-900 shadow-sm">
+          <Layers className="size-3.5 text-zinc-700" />
+          {block.label}
+        </span>
+        <button
+          type="button"
+          onClick={onDelete}
+          disabled={isDeleting}
+          className="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-zinc-700/60 hover:text-red-500 disabled:opacity-50 disabled:cursor-not-allowed"
+          aria-label="Delete block"
+        >
+          <Trash2 className="size-3.5" />
+        </button>
+      </div>
+      {(block.slides ?? []).length > 0 && (
+        <div className="mb-2 flex flex-wrap gap-1.5">
+          {(block.slides ?? []).map((s) => (
+            <span
+              key={s.id}
+              className={cn(
+                "inline-flex items-center rounded-lg px-2.5 py-1 text-xs font-medium",
+                slideBadgeClasses(s.stain_type)
+              )}
+            >
+              {s.label ?? `${block.label}-${s.stain_type}`}
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="flex items-center gap-1.5">
+        {isRequestingSlide ? (
+          <>
+            <div className="flex flex-wrap gap-1.5">
+              {STAIN_BUTTONS.map(({ stain, label }) => (
+                <button
+                  key={stain}
+                  type="button"
+                  onClick={() => handleStainClick(stain)}
+                  className={cn(
+                    "rounded-lg px-2.5 py-1.5 text-xs font-medium transition-all hover:opacity-90",
+                    slideBadgeClasses(stain)
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsRequestingSlide(false)}
+              className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-700/60 hover:text-zinc-200"
+              aria-label="Cancel"
+            >
+              <X className="size-3.5" />
+            </button>
+          </>
+        ) : (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 rounded-lg px-2.5 text-xs font-medium text-zinc-400 hover:bg-zinc-700/60 hover:text-zinc-200"
+            onClick={() => setIsRequestingSlide(true)}
+          >
+            + Request Slide
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export interface MacroWorkspaceData {
+  id: string;
+  patient_name: string;
+  dob?: string | null;
+  clinical_info?: string | null;
+  macroscopic_description?: string | null;
+  request_url?: string | null;
+  specimens?: Specimen[];
+}
+
+function formatDob(dob: string | null | undefined): string {
+  if (!dob) return "—";
+  const d = new Date(dob);
+  if (isNaN(d.getTime())) return "—";
+  const day = String(d.getDate()).padStart(2, "0");
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const year = d.getFullYear();
+  return `${day}/${month}/${year}`;
+}
+
+function calculateAge(dob: string | null | undefined): number | null {
+  if (!dob) return null;
+  const birth = new Date(dob);
+  const today = new Date();
+  if (isNaN(birth.getTime())) return null;
+  let age = today.getFullYear() - birth.getFullYear();
+  const m = today.getMonth() - birth.getMonth();
+  if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) age--;
+  return age;
+}
+
+export function MacroWorkspaceClient({
+  caseData,
+  caseId,
+}: {
+  caseData: MacroWorkspaceData;
+  caseId: string;
+}) {
+  const [specimens, setSpecimens] = useState<Specimen[]>(caseData.specimens ?? []);
+  const [macroscopicDescription, setMacroscopicDescription] = useState(
+    caseData.macroscopic_description ?? ""
+  );
+  const [savingMacro, setSavingMacro] = useState(false);
+  const [printToast, setPrintToast] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [isPolishing, setIsPolishing] = useState(false);
+  const [isReviewing, setIsReviewing] = useState(false);
+  const [originalText, setOriginalText] = useState("");
+  const [suggestedText, setSuggestedText] = useState("");
+  const [isAddingBlock, setIsAddingBlock] = useState(false);
+  const [deletingBlockId, setDeletingBlockId] = useState<string | null>(null);
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+
+  const saveMacroscopic = useCallback(
+    async (text: string) => {
+      setSavingMacro(true);
+      const { error } = await supabase
+        .from("cases")
+        .update({ macroscopic_description: text })
+        .eq("id", caseId);
+      if (error) console.error("Macro save error:", JSON.stringify(error, null, 2));
+      setSavingMacro(false);
+    },
+    [caseId]
+  );
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      localStorage.setItem("lastMacroCaseId", caseId);
+      window.dispatchEvent(
+        new CustomEvent("lastMacroCaseIdUpdated", { detail: caseId })
+      );
+    }
+  }, [caseId]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (macroscopicDescription !== (caseData.macroscopic_description ?? "")) {
+        saveMacroscopic(macroscopicDescription);
+      }
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [macroscopicDescription, caseData.macroscopic_description, saveMacroscopic]);
+
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current?.stop) {
+        recognitionRef.current.stop();
+      }
+    };
+  }, []);
+
+  const handleToggleDictation = () => {
+    if (typeof window === "undefined") return;
+    const SpeechRecognition =
+      (window as unknown as { SpeechRecognition?: new () => { start: () => void; stop: () => void; lang: string; continuous: boolean; interimResults: boolean; onresult: (e: unknown) => void; onerror: () => void; onend: () => void } }).SpeechRecognition ||
+      (window as unknown as { webkitSpeechRecognition?: new () => { start: () => void; stop: () => void; lang: string; continuous: boolean; interimResults: boolean; onresult: (e: unknown) => void; onerror: () => void; onend: () => void } }).webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      alert("Speech recognition is not supported in this browser.");
+      return;
+    }
+    if (isListening) {
+      if (recognitionRef.current) {
+        recognitionRef.current.stop();
+        recognitionRef.current = null;
+      }
+      setIsListening(false);
+      return;
+    }
+    if (recognitionRef.current) {
+      recognitionRef.current.stop();
+      recognitionRef.current = null;
+    }
+    const recognition = new SpeechRecognition();
+    recognition.lang = "it-IT";
+    recognition.continuous = false;
+    recognition.interimResults = false;
+    recognition.onresult = (event: unknown) => {
+      const e = event as { results: { length: number; [i: number]: { [j: number]: { transcript: string } } }; resultIndex: number };
+      let transcript = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        transcript += e.results[i][0].transcript;
+      }
+      const text = transcript.trim();
+      if (!text) return;
+      setMacroscopicDescription((prev) =>
+        prev ? prev + (prev.endsWith(" ") ? "" : " ") + text : text
+      );
+    };
+    recognition.onerror = () => {
+      setIsListening(false);
+      recognitionRef.current = null;
+    };
+    recognition.onend = () => {
+      setIsListening(false);
+      recognitionRef.current = null;
+    };
+    recognition.start();
+    recognitionRef.current = recognition;
+    setIsListening(true);
+  };
+
+  const handleAiRefine = async () => {
+    if (!macroscopicDescription.trim()) return;
+    setIsPolishing(true);
+    try {
+      const result = await refineMacroDescriptionAction(macroscopicDescription);
+      setOriginalText(macroscopicDescription);
+      setSuggestedText(result);
+      setIsReviewing(true);
+    } catch (error) {
+      console.error("AI refine error:", error);
+    } finally {
+      setIsPolishing(false);
+    }
+  };
+
+  const handleAcceptSuggestion = async () => {
+    setMacroscopicDescription(suggestedText);
+    await saveMacroscopic(suggestedText);
+    setIsReviewing(false);
+    setOriginalText("");
+    setSuggestedText("");
+  };
+
+  const handleRejectSuggestion = () => {
+    setIsReviewing(false);
+    setOriginalText("");
+    setSuggestedText("");
+  };
+
+  const handleAddBlock = async (specimenId: string, specimenLabel: string) => {
+    if (isAddingBlock) return;
+    setIsAddingBlock(true);
+    try {
+      const specimen = specimens.find((s) => s.id === specimenId);
+      if (!specimen) {
+        console.error("Block insert: specimen not found", { specimenId, specimens: specimens.map((s) => s.id) });
+        return;
+      }
+      const existingBlocks = specimen.blocks ?? [];
+      const maxNum = existingBlocks.reduce((max, b) => {
+        if (!b.label?.startsWith(specimenLabel)) return max;
+        const suffix = b.label.slice(specimenLabel.length);
+        const n = /^\d+$/.test(suffix) ? parseInt(suffix, 10) : 0;
+        return Math.max(max, n);
+      }, 0);
+      const nextNum = maxNum + 1;
+      const newLabel = `${specimenLabel}${nextNum}`;
+
+      const insertPayload = {
+        specimen_id: specimen.id,
+        label: newLabel,
+        status: "pending" as const,
+      };
+
+      const { data: newBlock, error: blockError } = await supabase
+        .from("blocks")
+        .insert(insertPayload)
+        .select("id, label, specimen_id")
+        .single();
+
+      if (blockError) {
+        console.error("Block insert error:", JSON.stringify(blockError, null, 2));
+        return;
+      }
+
+      const slidePayload = {
+        block_id: newBlock.id,
+        stain_type: "HE",
+        label: `${newBlock.label}-HE`,
+        status: "pending" as const,
+      };
+
+      const { data: newSlide, error: slideError } = await supabase
+        .from("slides")
+        .insert(slidePayload)
+        .select("id, block_id, stain_type, label, status, created_at")
+        .single();
+
+      if (slideError) {
+        console.error("Slide insert error (auto-HE):", JSON.stringify(slideError, null, 2));
+      }
+
+      const blockWithSlide: Block = {
+        ...newBlock,
+        slides: newSlide ? [newSlide as Slide] : [],
+      };
+
+      setSpecimens((prev) =>
+        prev.map((s) =>
+          s.id === specimenId
+            ? {
+                ...s,
+                blocks: [...(s.blocks ?? []), blockWithSlide],
+              }
+            : s
+        )
+      );
+
+      setPrintToast(true);
+      setTimeout(() => setPrintToast(false), 2500);
+    } finally {
+      setIsAddingBlock(false);
+    }
+  };
+
+  const handleDeleteBlock = async (blockId: string) => {
+    if (deletingBlockId) return;
+    setDeletingBlockId(blockId);
+    try {
+      const { error } = await supabase.from("blocks").delete().eq("id", blockId);
+      if (error) {
+        console.error("Block delete error:", JSON.stringify(error, null, 2));
+        return;
+      }
+      setSpecimens((prev) =>
+        prev.map((s) => ({
+          ...s,
+          blocks: (s.blocks ?? []).filter((b) => b.id !== blockId),
+        }))
+      );
+    } finally {
+      setDeletingBlockId(null);
+    }
+  };
+
+  const handleAddSlide = async (
+    blockId: string,
+    blockLabel: string,
+    stain: SlideStain
+  ) => {
+    const label = `${blockLabel}-${stain}`;
+    const insertPayload = {
+      block_id: blockId,
+      stain_type: String(stain),
+      label,
+      status: "pending" as const,
+    };
+
+    const { data: newSlide, error } = await supabase
+      .from("slides")
+      .insert(insertPayload)
+      .select("id, block_id, stain_type, label, status, created_at")
+      .single();
+
+    if (error) {
+      console.error("Slide insert error:", JSON.stringify(error, null, 2));
+      return;
+    }
+
+    setSpecimens((prev) =>
+      prev.map((s) => ({
+        ...s,
+        blocks: (s.blocks ?? []).map((b) =>
+          b.id === blockId
+            ? {
+                ...b,
+                slides: [...(b.slides ?? []), newSlide as Slide],
+              }
+            : b
+        ),
+      }))
+    );
+  };
+
+  const handleFinishCase = async () => {
+    setFinishing(true);
+    const { error } = await supabase
+      .from("cases")
+      .update({ status: "macro_done" })
+      .eq("id", caseId);
+    if (error) {
+      console.error("Finish case error:", JSON.stringify(error, null, 2));
+      setFinishing(false);
+      return;
+    }
+    setFinishing(false);
+    window.location.href = "/macro";
+  };
+
+  const age = calculateAge(caseData.dob);
+
+  return (
+    <div
+      className={cn(
+        "flex h-full flex-col bg-zinc-950",
+        inter.variable
+      )}
+      style={{ fontFamily: "var(--font-inter), sans-serif" }}
+    >
+      {/* Top Bar - Patient Info */}
+      <header className="flex shrink-0 items-center justify-between border-b border-zinc-500 bg-zinc-950/90 px-6 py-4 backdrop-blur-md">
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="flex flex-wrap items-baseline gap-2 text-sm">
+            <span className="font-bold text-white">{caseData.patient_name}</span>
+            <span className="text-zinc-200">|</span>
+            <span className="font-mono font-medium text-white">{caseId}</span>
+            <span className="text-zinc-200">|</span>
+            <span className="text-zinc-200">
+              DOB: <span className="font-medium text-white">{formatDob(caseData.dob)}</span>
+            </span>
+            <span className="text-zinc-200">|</span>
+            <span className="text-zinc-200">
+              Age: <span className="font-medium text-white">{age != null ? `${age} years` : "—"}</span>
+            </span>
+          </div>
+        </div>
+        <Button
+          onClick={handleFinishCase}
+          disabled={finishing}
+          className="rounded-full bg-emerald-600 px-5 font-medium text-white hover:bg-emerald-500"
+        >
+          <CheckCircle className="mr-2 size-4" />
+          {finishing ? "Finishing..." : "Finish Case"}
+        </Button>
+      </header>
+
+      {/* Three-Column Layout */}
+      <div className="flex flex-1 min-h-0">
+        {/* Left Panel - Tabs */}
+        <aside className="w-96 shrink-0 border-r border-zinc-500 bg-zinc-900/30 flex flex-col overflow-hidden">
+          <Tabs defaultValue="scanned" className="flex flex-1 flex-col overflow-hidden">
+            <TabsList className="mx-4 mt-4 shrink-0 rounded-xl bg-zinc-700/60 p-1">
+              <TabsTrigger value="scanned" className="rounded-lg text-zinc-200">
+                <FileText className="mr-2 size-4" />
+                Scanned Form
+              </TabsTrigger>
+              <TabsTrigger value="specimens" className="rounded-lg text-zinc-200">
+                <Box className="mr-2 size-4" />
+                Specimen & Blocks
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="scanned" className="flex-1 overflow-hidden p-4 mt-0">
+              <div className="h-full rounded-2xl border border-zinc-500 bg-zinc-950 overflow-hidden">
+                {caseData.request_url ? (
+                  <iframe
+                    src={caseData.request_url}
+                    title="Scanned Request"
+                    className="w-full h-full min-h-[400px]"
+                  />
+                ) : (
+                  <div className="flex h-64 items-center justify-center text-zinc-200">
+                    No PDF uploaded
+                  </div>
+                )}
+              </div>
+            </TabsContent>
+            <TabsContent value="specimens" className="flex-1 overflow-auto p-4 mt-0">
+              <div className="space-y-4">
+                {specimens.length === 0 ? (
+                  <p className="text-sm text-zinc-200">
+                    No specimens for this case.
+                  </p>
+                ) : (
+                  specimens.map((spec) => (
+                    <div
+                      key={spec.id}
+                      className="rounded-2xl border border-zinc-500 bg-zinc-900/50 p-4 backdrop-blur-sm"
+                    >
+                      <div className="flex items-center justify-between mb-3">
+                        <div className="flex items-center gap-2">
+                          <Box className="size-5 text-zinc-200" />
+                          <span className="font-semibold text-white">
+                            Specimen {spec.label}
+                          </span>
+                        </div>
+                        <Button
+                          size="sm"
+                          disabled={isAddingBlock}
+                          className="rounded-full bg-blue-600 px-4 font-medium text-white shadow-sm hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                          onClick={() => handleAddBlock(spec.id, spec.label)}
+                        >
+                          <Plus className="mr-1.5 size-4" />
+                          {isAddingBlock ? "Adding..." : "Add Block"}
+                        </Button>
+                      </div>
+                      <div className="space-y-3">
+                        {(spec.blocks ?? []).map((b) => (
+                          <BlockItem
+                            key={b.id}
+                            block={b}
+                            onAddSlide={(stain) =>
+                              handleAddSlide(b.id, b.label, stain)
+                            }
+                            onDelete={() => handleDeleteBlock(b.id)}
+                            isDeleting={deletingBlockId === b.id}
+                          />
+                        ))}
+                        {(spec.blocks ?? []).length === 0 && (
+                          <span className="text-xs text-zinc-200">
+                            No blocks yet
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </TabsContent>
+          </Tabs>
+        </aside>
+
+        {/* Right Panel - Clinical & Macro */}
+        <main className="flex-1 overflow-auto p-6">
+          <div className="mx-auto max-w-2xl space-y-6">
+            <section className="rounded-2xl border border-zinc-500 bg-zinc-900/50 p-6 backdrop-blur-md">
+              <h3 className="mb-3 flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-white">
+                <FileText className="size-4" />
+                Clinical Information
+              </h3>
+              <div className="rounded-lg border border-zinc-500 bg-zinc-900/70 p-4 text-sm text-white whitespace-pre-wrap">
+                {caseData.clinical_info || "—"}
+              </div>
+            </section>
+            <section className="rounded-2xl border border-zinc-500 bg-zinc-900/50 p-6 backdrop-blur-md">
+              <div className="mb-3 flex items-center justify-between">
+                <h3 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-white">
+                  <FileText className="size-4" />
+                  Macroscopic Description
+                  {savingMacro && (
+                    <span className="text-xs font-normal text-zinc-200">
+                      Saving...
+                    </span>
+                  )}
+                </h3>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={handleToggleDictation}
+                    className={cn(
+                      "group relative inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-all",
+                      isListening
+                        ? "bg-red-500/20 text-red-400 ring-2 ring-red-500/60 shadow-[0_0_12px_rgba(239,68,68,0.25)]"
+                        : "text-zinc-200 hover:bg-zinc-800/80 hover:text-white"
+                    )}
+                    title="Dictate into Macroscopic Description"
+                  >
+                    <Mic
+                      className={cn(
+                        "size-3.5",
+                        isListening && "animate-pulse"
+                      )}
+                    />
+                    {isListening ? "Listening..." : "Dictate"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAiRefine}
+                    disabled={isPolishing}
+                    className={cn(
+                      "group inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-all",
+                      "text-zinc-200 hover:bg-zinc-800/80 hover:text-white disabled:opacity-50"
+                    )}
+                    title="Refine with AI"
+                  >
+                    <Sparkles className="size-3.5" />
+                    {isPolishing ? "Refining..." : "Refine AI"}
+                  </button>
+                </div>
+              </div>
+              <Textarea
+                value={macroscopicDescription}
+                onChange={(e) => setMacroscopicDescription(e.target.value)}
+                placeholder="Enter macroscopic findings..."
+                rows={12}
+                className="border-zinc-500 bg-zinc-900/70 text-white placeholder:text-zinc-400 focus:border-zinc-400"
+              />
+            </section>
+          </div>
+        </main>
+      </div>
+
+      {/* AI Review Modal */}
+      {isReviewing && (
+        <>
+          <div
+            className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-md"
+            onClick={handleRejectSuggestion}
+            aria-hidden
+          />
+          <div
+            className="fixed left-1/2 top-1/2 z-[121] w-full max-w-4xl -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-zinc-500 bg-zinc-900/95 shadow-2xl backdrop-blur-xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="review-ai-title"
+          >
+            <div className="flex flex-col max-h-[85vh]">
+              <div className="flex shrink-0 items-center justify-between border-b border-zinc-500 px-6 py-4">
+                <h2 id="review-ai-title" className="text-lg font-semibold text-white">
+                  Review Improvements
+                </h2>
+                <button
+                  type="button"
+                  onClick={handleRejectSuggestion}
+                  className="rounded-lg p-2 text-zinc-200 hover:bg-zinc-800 hover:text-white"
+                  aria-label="Close"
+                >
+                  <X className="size-5" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-auto p-6">
+                <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold uppercase tracking-wider text-white">
+                      Original
+                    </label>
+                    <textarea
+                      readOnly
+                      value={originalText}
+                      rows={12}
+                      className="w-full resize-none rounded-xl border border-zinc-500 bg-zinc-900/70 p-4 text-sm text-white"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold uppercase tracking-wider text-white">
+                      Refined
+                    </label>
+                    <textarea
+                      readOnly
+                      value={suggestedText}
+                      rows={12}
+                      className="w-full resize-none rounded-xl border border-zinc-500 bg-zinc-900/70 p-4 text-sm text-white"
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="flex shrink-0 justify-end gap-3 border-t border-zinc-500 bg-zinc-900/80 px-6 py-4">
+                <Button
+                  variant="outline"
+                  onClick={handleRejectSuggestion}
+                  className="rounded-full border-zinc-500 text-zinc-200 hover:bg-zinc-800 hover:text-white"
+                >
+                  <XCircle className="mr-2 size-4" />
+                  Discard
+                </Button>
+                <Button
+                  onClick={handleAcceptSuggestion}
+                  className="rounded-full bg-emerald-600 text-white hover:bg-emerald-500"
+                >
+                  <Check className="mr-2 size-4" />
+                  Accept Changes
+                </Button>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Print Toast */}
+      {printToast && (
+        <div className="fixed bottom-24 left-1/2 z-[110] -translate-x-1/2 flex items-center gap-2 rounded-xl border border-zinc-500 bg-zinc-900 px-6 py-3 text-sm font-medium text-white shadow-xl backdrop-blur-md">
+          <Printer className="size-5 animate-pulse text-blue-400" />
+          Printing QR Code...
+        </div>
+      )}
+    </div>
+  );
+}

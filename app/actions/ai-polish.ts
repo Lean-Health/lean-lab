@@ -62,3 +62,34 @@ Output VIETATO: "Nevo con caratteri di atipia, margini indenni." (margini invent
     return text;
   }
 }
+
+export async function refineMacroDescriptionAction(text: string) {
+  const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  if (!apiKey) {
+    console.error("GOOGLE_GENERATIVE_AI_API_KEY not configured.");
+    return text;
+  }
+  if (!text || text.trim().length < 3) return text;
+
+  const { GoogleGenerativeAI } = await import("@google/generative-ai");
+  const genAI = new GoogleGenerativeAI(apiKey);
+  const model = genAI.getGenerativeModel({
+    model: "gemini-2.5-flash",
+    generationConfig: { temperature: 0.2 },
+  });
+
+  const prompt = `Detect the language of the provided text. Refine it as a professional pathologist in that SAME language. Fix medical terms and flow. Return only the refined text.
+
+Text to refine:
+
+${text}`;
+
+  try {
+    const result = await model.generateContent(prompt);
+    const refined = result.response.text()?.trim();
+    return refined || text;
+  } catch (error) {
+    console.error("Macro refine error:", error);
+    return text;
+  }
+}

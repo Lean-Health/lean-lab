@@ -170,7 +170,7 @@ export function PathologistDashboardClient({
       {/* Header */}
       <header className="flex shrink-0 items-center justify-between border-b border-zinc-800 px-6 py-4">
         <div className="flex items-center gap-2">
-          <span className="text-lg font-bold text-zinc-100">Lean Lab</span>
+          <span className="text-lg font-bold text-zinc-100">LeanLab</span>
         </div>
         <div className="flex items-center gap-3">
           <Avatar className="size-9 border border-zinc-700 bg-zinc-800">

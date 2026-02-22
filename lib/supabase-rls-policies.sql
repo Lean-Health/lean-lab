@@ -1,4 +1,4 @@
--- Lean Lab - Supabase RLS Policies
+-- LeanLab - Supabase RLS Policies
 -- Run this in Supabase SQL Editor to allow read access to your tables.
 -- PGRST116 "0 rows" usually means RLS is blocking the anon key.
 

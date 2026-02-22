@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
-import { Plus, Pencil } from "lucide-react";
+import { Plus, Pencil, AlertTriangle, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -29,28 +28,54 @@ type CaseStatus =
   | "archived"
   | "finalized";
 
-interface BlockCount {
-  count: number;
+interface SpecimenRow {
+  id: string;
+  label: string;
+  description?: string | null;
 }
 
-interface CaseWithBlocks {
+interface CaseWithSpecimens {
   id: string;
   patient_name: string;
   status: CaseStatus;
   specimen_type: string | null;
-  blocks?: BlockCount[] | { id: string }[] | number;
+  dob?: string | null;
+  is_urgent?: boolean;
+  request_url?: string | null;
+  clinical_info?: string | null;
+  specimens?: SpecimenRow[];
 }
 
-function getCassetteCount(c: CaseWithBlocks): number {
-  const blocks = c.blocks;
-  if (blocks == null) return 0;
-  if (typeof blocks === "number") return blocks;
-  if (!Array.isArray(blocks)) return 0;
-  const first = blocks[0] as BlockCount | undefined;
-  if (first && typeof first === "object" && "count" in first) {
-    return (first as BlockCount).count;
-  }
-  return blocks.length;
+function formatDob(dob: string | null | undefined): string {
+  if (!dob) return "—";
+  const d = new Date(dob);
+  if (isNaN(d.getTime())) return "—";
+  const day = String(d.getDate()).padStart(2, "0");
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const year = d.getFullYear();
+  return `${day}/${month}/${year}`;
+}
+
+function calculateAge(dob: string | null | undefined): number | null {
+  if (!dob) return null;
+  const birth = new Date(dob);
+  const today = new Date();
+  if (isNaN(birth.getTime())) return null;
+  let age = today.getFullYear() - birth.getFullYear();
+  const m = today.getMonth() - birth.getMonth();
+  if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) age--;
+  return age;
+}
+
+function getSpecimenDisplay(c: CaseWithSpecimens): string {
+  const specs = c.specimens ?? [];
+  if (specs.length === 0) return "—";
+  const labels = specs.map((s) => s.label).filter(Boolean);
+  return labels.length > 0 ? labels.join(", ") : "—";
+}
+
+function getSpecimenCount(c: CaseWithSpecimens): number {
+  return (c.specimens ?? []).length;
 }
 
 function getStatusLabel(status: CaseStatus): string {
@@ -67,23 +92,24 @@ function getStatusLabel(status: CaseStatus): string {
 }
 
 export default function AcceptanceStationPage() {
-  const [cases, setCases] = useState<CaseWithBlocks[]>([]);
+  const [cases, setCases] = useState<CaseWithSpecimens[]>([]);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
+  const [editingCase, setEditingCase] = useState<CaseWithSpecimens | null>(null);
 
   const loadCases = async () => {
     setLoading(true);
     const { data, error } = await supabase
       .from("cases")
-      .select("*, blocks(count)")
+      .select("*, specimens(id, label, description)")
       .order("created_at", { ascending: false });
 
     if (error) {
       console.error("❌ SUPABASE LOAD ERROR:", JSON.stringify(error, null, 2));
       setCases([]);
     } else {
-      setCases((data ?? []) as CaseWithBlocks[]);
+      setCases((data ?? []) as CaseWithSpecimens[]);
     }
     setLoading(false);
   };
@@ -93,7 +119,39 @@ export default function AcceptanceStationPage() {
   }, []);
 
   const handleSave = () => {
-    setToast("✅ Case registered successfully");
+    setToast(editingCase ? "✅ Case updated successfully" : "✅ Case registered successfully");
+    setTimeout(() => setToast(null), 3000);
+    setEditingCase(null);
+    loadCases();
+  };
+
+  const openForEdit = (c: CaseWithSpecimens) => {
+    setEditingCase(c);
+    setIsSheetOpen(true);
+  };
+
+  const openForNew = () => {
+    setEditingCase(null);
+    setIsSheetOpen(true);
+  };
+
+  const closeSheet = () => {
+    setIsSheetOpen(false);
+    setEditingCase(null);
+  };
+
+  const handleDeleteCase = async (caseId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const confirmed = window.confirm("Are you sure you want to delete this case? This action cannot be undone.");
+    if (!confirmed) return;
+    const { error } = await supabase.from("cases").delete().eq("id", caseId);
+    if (error) {
+      console.error("Delete case error:", JSON.stringify(error, null, 2));
+      setToast("❌ Failed to delete case");
+      setTimeout(() => setToast(null), 3000);
+      return;
+    }
+    setToast("✅ Case deleted");
     setTimeout(() => setToast(null), 3000);
     loadCases();
   };
@@ -109,10 +167,10 @@ export default function AcceptanceStationPage() {
       {/* Fixed Header - Glassmorphism */}
       <header className="sticky top-0 z-40 flex items-center justify-between border-b border-zinc-800/80 bg-zinc-950/80 px-6 py-4 backdrop-blur-md">
         <h1 className="text-xl font-bold tracking-tight text-zinc-50">
-          Acceptance
+          Accessioning
         </h1>
         <Button
-          onClick={() => setIsSheetOpen(true)}
+          onClick={openForNew}
           className="rounded-full bg-blue-600 px-6 py-5 text-base font-semibold text-white shadow-lg shadow-blue-600/30 transition-all hover:bg-blue-500 hover:shadow-blue-600/40"
         >
           <Plus className="mr-2 size-5" />
@@ -120,9 +178,9 @@ export default function AcceptanceStationPage() {
         </Button>
       </header>
 
-      {/* Main Content */}
-      <main className="flex-1 overflow-auto px-6 py-6">
-        <div className="mx-auto max-w-6xl">
+      {/* Main Content - pb-32 for bottom dock clearance, full width */}
+      <main className="flex-1 min-w-0 overflow-auto px-6 py-6 pb-32">
+        <div className="w-full pr-4">
           {loading ? (
             <div className="flex items-center justify-center py-24">
               <p className="text-sm text-zinc-500">Loading cases...</p>
@@ -134,8 +192,8 @@ export default function AcceptanceStationPage() {
               </p>
             </div>
           ) : (
-            <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/30">
-              <Table>
+            <div className="overflow-x-auto rounded-2xl border border-zinc-800 bg-zinc-900/30 pr-2" role="region" aria-label="Cases table">
+              <Table className="min-w-[920px]">
                 <TableHeader>
                   <TableRow className="border-zinc-800 bg-zinc-900/80 hover:bg-zinc-900/80">
                     <TableHead className="h-14 px-6 py-4 text-xs font-medium uppercase tracking-wider text-zinc-400">
@@ -145,15 +203,24 @@ export default function AcceptanceStationPage() {
                       Patient
                     </TableHead>
                     <TableHead className="h-14 px-6 py-4 text-xs font-medium uppercase tracking-wider text-zinc-400">
+                      Birth Date
+                    </TableHead>
+                    <TableHead className="h-14 px-6 py-4 text-xs font-medium uppercase tracking-wider text-zinc-400">
+                      Age
+                    </TableHead>
+                    <TableHead className="h-14 px-6 py-4 text-xs font-medium uppercase tracking-wider text-zinc-400">
                       Specimen
                     </TableHead>
                     <TableHead className="h-14 px-6 py-4 text-xs font-medium uppercase tracking-wider text-zinc-400">
                       Status
                     </TableHead>
                     <TableHead className="h-14 px-6 py-4 text-xs font-medium uppercase tracking-wider text-zinc-400">
-                      Blocks
+                      Specimens
                     </TableHead>
-                    <TableHead className="h-14 px-6 py-4 text-right text-xs font-medium uppercase tracking-wider text-zinc-400">
+                    <TableHead className="h-14 px-6 py-4 text-xs font-medium uppercase tracking-wider text-zinc-400">
+                      Urgent
+                    </TableHead>
+                    <TableHead className="h-14 w-[150px] min-w-[150px] shrink-0 px-6 py-4 text-right text-xs font-medium uppercase tracking-wider text-zinc-400 whitespace-nowrap">
                       Actions
                     </TableHead>
                   </TableRow>
@@ -162,13 +229,22 @@ export default function AcceptanceStationPage() {
                   {cases.map((c) => (
                     <TableRow
                       key={c.id}
-                      className="border-zinc-800/60 bg-zinc-900/50 transition-colors hover:bg-zinc-800"
+                      className="group cursor-pointer border-zinc-800/60 bg-zinc-900/50 transition-colors hover:bg-zinc-800"
+                      onClick={() => openForEdit(c)}
                     >
                       <TableCell className="px-6 py-4 font-mono text-sm text-zinc-300">
                         {c.id}
                       </TableCell>
                       <TableCell className="px-6 py-4 font-semibold text-zinc-100">
                         {c.patient_name}
+                      </TableCell>
+                      <TableCell className="px-6 py-4 text-sm text-zinc-400">
+                        {formatDob(c.dob)}
+                      </TableCell>
+                      <TableCell className="px-6 py-4 text-sm text-zinc-400">
+                        {calculateAge(c.dob) != null
+                          ? `${calculateAge(c.dob)} y`
+                          : "—"}
                       </TableCell>
                       <TableCell className="px-6 py-4 text-sm text-zinc-400">
                         {c.specimen_type ?? "—"}
@@ -178,17 +254,44 @@ export default function AcceptanceStationPage() {
                           {getStatusLabel(c.status)}
                         </Badge>
                       </TableCell>
-                      <TableCell className="px-6 py-4 font-mono text-sm text-zinc-400">
-                        {getCassetteCount(c)}
+                      <TableCell className="px-6 py-4 text-sm text-zinc-400">
+                        {getSpecimenDisplay(c)} ({getSpecimenCount(c)})
                       </TableCell>
-                      <TableCell className="px-6 py-4 text-right">
-                        <Link
-                          href={`/diagnosis/${c.id}`}
-                          className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
-                        >
-                          <Pencil className="size-4" />
-                          Open
-                        </Link>
+                      <TableCell className="px-6 py-4">
+                        {c.is_urgent ? (
+                          <Badge
+                            variant="destructive"
+                            className="inline-flex items-center gap-1 border-0 bg-red-500/20 text-red-400"
+                          >
+                            <AlertTriangle className="size-3" />
+                            Urgent
+                          </Badge>
+                        ) : (
+                          "—"
+                        )}
+                      </TableCell>
+                      <TableCell
+                        className="w-[150px] min-w-[150px] shrink-0 px-6 py-4 text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openForEdit(c)}
+                            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm text-blue-400 transition-colors hover:bg-blue-500/20 hover:text-blue-300"
+                          >
+                            <Pencil className="size-4 shrink-0" />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => handleDeleteCase(c.id, e)}
+                            className="inline-flex items-center justify-center rounded-lg p-2 text-red-400 transition-colors hover:bg-red-900/20 hover:text-red-300"
+                            title="Delete case"
+                          >
+                            <Trash2 className="size-4 shrink-0" />
+                          </button>
+                        </div>
                       </TableCell>
                     </TableRow>
                   ))}
@@ -208,8 +311,26 @@ export default function AcceptanceStationPage() {
 
       <NewCaseSheet
         isOpen={isSheetOpen}
-        onClose={() => setIsSheetOpen(false)}
+        onClose={closeSheet}
         onSave={handleSave}
+        existingCase={
+          editingCase
+            ? {
+                id: editingCase.id,
+                patient_name: editingCase.patient_name,
+                dob: editingCase.dob,
+                specimen_type: editingCase.specimen_type,
+                specimens: editingCase.specimens?.map((s) => ({
+                  id: s.id,
+                  label: s.label,
+                  description: s.description,
+                })),
+                request_url: editingCase.request_url,
+                clinical_info: editingCase.clinical_info,
+                is_urgent: editingCase.is_urgent,
+              }
+            : null
+        }
       />
     </div>
   );

@@ -1,4 +1,4 @@
--- Lean Lab - Supabase Schema (PostgreSQL)
+-- LeanLab - Supabase Schema (PostgreSQL)
 -- Run this in Supabase SQL Editor to create the tables
 
 -- Case status enum

@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname } from "next/navigation";
 import {
+  Home,
   Inbox,
   Scissors,
   RectangleHorizontal,
@@ -13,50 +14,31 @@ import {
 import { cn } from "@/lib/utils";
 
 const dockItems = [
-  { role: "acceptance", icon: Inbox, label: "Acceptance" },
+  { role: "home", icon: Home, label: "Home" },
+  { role: "acceptance", icon: Inbox, label: "Accessioning" },
   { role: "macro", icon: Scissors, label: "Macro" },
-  { role: "micro", icon: RectangleHorizontal, label: "Micro" },
+  { role: "micro", icon: RectangleHorizontal, label: "Lab" },
   { role: "coordinator", icon: Users, label: "Coord" },
   { role: "pathologist", icon: Microscope, label: "Pathologist" },
   { role: "billing", icon: Receipt, label: "Billing" },
 ] as const;
 
-const VALID_ROLES = [
-  "acceptance",
-  "macro",
-  "micro",
-  "coordinator",
-  "pathologist",
-  "billing",
-] as const;
-
-function isRoleActive(
-  role: string,
-  pathname: string,
-  searchRole: string | null
-): boolean {
-  // 1. If role param is present and valid, use it exclusively
-  if (searchRole && VALID_ROLES.includes(searchRole as (typeof VALID_ROLES)[number])) {
-    return role === searchRole;
-  }
-
-  // 2. Fallback: infer from pathname when no role param
+function isRoleActive(role: string, pathname: string): boolean {
   switch (role) {
+    case "home":
+      return pathname === "/";
     case "acceptance":
-      return pathname === "/acceptance" || (pathname === "/dashboard" && searchRole === "acceptance");
+      return pathname.startsWith("/acceptance");
     case "macro":
-      return pathname === "/macro";
+      return pathname.startsWith("/macro");
     case "micro":
-      return pathname === "/micro" || pathname === "/";
+      return pathname.startsWith("/micro");
     case "coordinator":
-      return pathname === "/coordinator";
+      return pathname.startsWith("/coordinator");
     case "pathologist":
-      return (
-        pathname.startsWith("/pathologist") ||
-        pathname.startsWith("/diagnosis")
-      );
+      return pathname.startsWith("/diagnosis");
     case "billing":
-      return false;
+      return pathname.startsWith("/billing");
     default:
       return false;
   }
@@ -64,22 +46,30 @@ function isRoleActive(
 
 export function BottomDock() {
   const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const searchRole = searchParams.get("role");
 
   return (
     <nav
-      className="fixed bottom-6 left-1/2 z-[100] flex -translate-x-1/2 items-center gap-1 rounded-2xl border border-white/10 bg-zinc-900/90 px-2 py-2 shadow-2xl backdrop-blur-2xl"
+      className="fixed bottom-6 left-1/2 z-[100] flex -translate-x-1/2 items-center gap-1 rounded-2xl border border-white/10 bg-zinc-900/90 px-2 py-2 shadow-2xl backdrop-blur-2xl print:hidden"
       aria-label="Role navigation"
     >
       {dockItems.map(({ role, icon: Icon, label }) => {
-        const active = isRoleActive(role, pathname, searchRole);
+        const active = isRoleActive(role, pathname);
         const href =
-          role === "pathologist"
-            ? "/pathologist/dashboard"
-            : role === "acceptance"
-              ? "/acceptance"
-              : `/dashboard?role=${role}`;
+          role === "home"
+            ? "/"
+            : role === "pathologist"
+              ? "/diagnosis"
+              : role === "acceptance"
+                ? "/acceptance"
+                : role === "macro"
+                  ? "/macro"
+                  : role === "micro"
+                    ? "/micro"
+                    : role === "coordinator"
+                      ? "/coordinator"
+                      : role === "billing"
+                        ? "/billing"
+                        : `/dashboard?role=${role}`;
 
         return (
           <Link

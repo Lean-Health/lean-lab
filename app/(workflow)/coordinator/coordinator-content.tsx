@@ -1,0 +1,895 @@
+"use client";
+
+import { useEffect, useState, useMemo, useCallback } from "react";
+import { useSearchParams } from "next/navigation";
+import { supabase } from "@/lib/supabase";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { Inter } from "next/font/google";
+import { Users, Scissors, Microscope, Stethoscope, Sparkles, Pencil, AlertTriangle, Lightbulb } from "lucide-react";
+
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
+
+interface Pathologist {
+  id: string;
+  name: string;
+  is_active: boolean;
+}
+
+type CaseStatus =
+  | "registered"
+  | "macro_done"
+  | "processing"
+  | "diagnosis_pending"
+  | "reported"
+  | "archived"
+  | "finalized";
+
+interface CaseRow {
+  id: string;
+  patient_name: string;
+  status: CaseStatus;
+  specimen_type?: string | null;
+  assigned_pathologist?: string | null;
+  dob?: string | null;
+  created_at?: string | null;
+}
+
+function formatDob(dob: string | null | undefined): string {
+  if (!dob) return "—";
+  const d = new Date(dob);
+  if (isNaN(d.getTime())) return "—";
+  const day = String(d.getDate()).padStart(2, "0");
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const year = d.getFullYear();
+  return `${day}/${month}/${year}`;
+}
+
+const statCardBase =
+  "rounded-2xl border border-zinc-800/60 bg-white/5 px-6 py-6 shadow-lg shadow-black/20 backdrop-blur-md";
+
+function shuffle<T>(arr: T[]): T[] {
+  const out = [...arr];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+export function CoordinatorContent() {
+  const [cases, setCases] = useState<CaseRow[]>([]);
+  const [pathologists, setPathologists] = useState<Pathologist[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [assigning, setAssigning] = useState<string | null>(null);
+  const [distributing, setDistributing] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [selectedPathologist, setSelectedPathologist] = useState<
+    Record<string, string>
+  >({});
+  const [reassigningCaseId, setReassigningCaseId] = useState<string | null>(null);
+  const [reassignPathologist, setReassignPathologist] = useState<
+    Record<string, string>
+  >({});
+  const searchParams = useSearchParams();
+  const view = (searchParams?.get("view") as "desk" | "analytics" | "explorer") || "desk";
+  const [timePeriod, setTimePeriod] = useState("today");
+  const [explorerPathologist, setExplorerPathologist] = useState("");
+  const [explorerStatus, setExplorerStatus] = useState("");
+  const [explorerIntakeDate, setExplorerIntakeDate] = useState("");
+
+  const loadPathologists = useCallback(async () => {
+    const { data, error } = await supabase
+      .from("pathologists")
+      .select("*")
+      .eq("is_active", true);
+
+    if (error) {
+      const fallback = await supabase.from("doctors").select("id, name");
+      if (!fallback.error && fallback.data?.length) {
+        setPathologists(
+          (fallback.data as { id: string; name: string }[]).map((d) => ({
+            id: d.id,
+            name: d.name,
+            is_active: true,
+          }))
+        );
+      } else {
+        setPathologists([]);
+      }
+      return;
+    }
+    setPathologists((data ?? []) as Pathologist[]);
+  }, []);
+
+  const loadCases = async () => {
+    setLoading(true);
+    const { data, error } = await supabase
+      .from("cases")
+      .select("id, patient_name, status, specimen_type, assigned_pathologist, dob, created_at")
+      .order("created_at", { ascending: false });
+
+    if (error) {
+      console.error("Coordinator load error:", JSON.stringify(error, null, 2));
+      setCases([]);
+    } else {
+      setCases((data ?? []) as CaseRow[]);
+    }
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    loadCases();
+  }, []);
+
+  useEffect(() => {
+    loadPathologists();
+  }, [loadPathologists]);
+
+  const awaitingMacro = useMemo(
+    () => cases.filter((c) => c.status === "registered"),
+    [cases]
+  );
+  const awaitingMicro = useMemo(
+    () => cases.filter((c) => c.status === "macro_done"),
+    [cases]
+  );
+  const readyForDiagnosis = useMemo(
+    () =>
+      cases.filter(
+        (c) =>
+          c.status === "processing" || c.status === "diagnosis_pending"
+      ),
+    [cases]
+  );
+
+  const unassignedCases = useMemo(
+    () =>
+      cases.filter(
+        (c) =>
+          (c.status === "diagnosis_pending" || c.status === "processing") &&
+          !c.assigned_pathologist
+      ),
+    [cases]
+  );
+
+  const assignedCases = useMemo(
+    () =>
+      cases.filter(
+        (c) =>
+          c.assigned_pathologist != null &&
+          (c.status === "processing" || c.status === "diagnosis_pending")
+      ),
+    [cases]
+  );
+
+  const processedCasesCount = useMemo(
+    () => cases.filter((c) => c.status === "reported" || c.status === "archived" || c.status === "finalized").length,
+    [cases]
+  );
+
+  const pathologistWorkload = useMemo(() => {
+    const activeStatuses = [
+      "registered",
+      "macro_done",
+      "processing",
+      "diagnosis_pending",
+    ];
+    return pathologists.map((p) => ({
+      ...p,
+      count: cases.filter(
+        (c) =>
+          c.assigned_pathologist === p.name &&
+          activeStatuses.includes(c.status)
+      ).length,
+    }));
+  }, [cases, pathologists]);
+
+  const maxPathologistLoad = useMemo(
+    () => Math.max(...pathologistWorkload.map((p) => p.count), 1),
+    [pathologistWorkload]
+  );
+
+  // Bottleneck: real queue counts from cases
+  const bottleneck = useMemo(() => {
+    const macroQueue = cases.filter((c) => c.status === "registered").length;
+    const labQueue = cases.filter(
+      (c) => c.status === "macro_done" || c.status === "processing"
+    ).length;
+    const pathologistQueue = cases.filter(
+      (c) => c.status === "diagnosis_pending"
+    ).length;
+    const queues = [
+      { name: "Macro Station", count: macroQueue },
+      { name: "Histology Lab", count: labQueue },
+      { name: "Pathologists", count: pathologistQueue },
+    ];
+    const max = queues.reduce((a, b) => (a.count >= b.count ? a : b));
+    return max;
+  }, [cases]);
+
+  // Time-period multipliers for analytics (fake historical data)
+  const analyticsKpis = useMemo(() => {
+    const baseLeadTime = 4.2;
+    const baseProcessed = processedCasesCount || 0;
+    const baseBottleneck = bottleneck;
+
+    if (timePeriod === "today") {
+      return {
+        leadTime: baseLeadTime,
+        leadTimeDelta: "-12% vs last month",
+        processed: baseProcessed,
+        bottleneckName: baseBottleneck.name,
+        bottleneckCount: baseBottleneck.count,
+        workloadMultiplier: 1,
+      };
+    }
+    if (timePeriod === "this_week") {
+      return {
+        leadTime: 4.5,
+        leadTimeDelta: "-8% vs last week",
+        processed: Math.round(baseProcessed * 5) || 48,
+        bottleneckName: baseBottleneck.name,
+        bottleneckCount: baseBottleneck.count * 3,
+        workloadMultiplier: 3,
+      };
+    }
+    if (timePeriod === "this_month") {
+      return {
+        leadTime: 5.1,
+        leadTimeDelta: "+2% vs last month",
+        processed: Math.round(baseProcessed * 15) || 142,
+        bottleneckName: baseBottleneck.name,
+        bottleneckCount: baseBottleneck.count * 8,
+        workloadMultiplier: 8,
+      };
+    }
+    // last_month
+    return {
+      leadTime: 5.8,
+      leadTimeDelta: "-5% vs prior month",
+      processed: Math.round(baseProcessed * 12) || 118,
+      bottleneckName: baseBottleneck.name,
+      bottleneckCount: baseBottleneck.count * 6,
+      workloadMultiplier: 6,
+    };
+  }, [timePeriod, processedCasesCount, bottleneck]);
+
+  const analyticsPathologistWorkload = useMemo(() => {
+    const mult = analyticsKpis.workloadMultiplier;
+    return pathologistWorkload.map((p) => ({
+      ...p,
+      count: p.count * mult,
+    }));
+  }, [pathologistWorkload, analyticsKpis.workloadMultiplier]);
+
+  const analyticsMaxLoad = useMemo(
+    () => Math.max(...analyticsPathologistWorkload.map((p) => p.count), 1),
+    [analyticsPathologistWorkload]
+  );
+
+  const explorerCases = useMemo(() => {
+    let filtered = [...cases];
+    if (explorerPathologist) {
+      filtered = filtered.filter((c) => c.assigned_pathologist === explorerPathologist);
+    }
+    if (explorerStatus) {
+      filtered = filtered.filter((c) => c.status === explorerStatus);
+    }
+    return filtered;
+  }, [cases, explorerPathologist, explorerStatus]);
+
+  const handleAutoDistribute = useCallback(async () => {
+    if (unassignedCases.length === 0 || pathologists.length === 0) return;
+
+    setDistributing(true);
+    const shuffled = shuffle(unassignedCases);
+    const activePathologists = pathologists.filter((p) => p.is_active);
+    if (activePathologists.length === 0) {
+      setDistributing(false);
+      return;
+    }
+
+    const updates = shuffled.map((c, i) => {
+      const pathologist = activePathologists[i % activePathologists.length];
+      return supabase
+        .from("cases")
+        .update({ assigned_pathologist: pathologist.name })
+        .eq("id", c.id);
+    });
+
+    const results = await Promise.all(updates);
+    const hasError = results.some((r) => r.error);
+    if (hasError) {
+      console.error("Auto-distribute error:", results.find((r) => r.error));
+      setDistributing(false);
+      return;
+    }
+
+    setCases((prev) =>
+      prev.map((c) => {
+        const idx = shuffled.findIndex((u) => u.id === c.id);
+        if (idx < 0) return c;
+        const pathologist =
+          activePathologists[idx % activePathologists.length];
+        return { ...c, assigned_pathologist: pathologist.name };
+      })
+    );
+    setSelectedPathologist({});
+    setToast("Workload successfully distributed!");
+    setTimeout(() => setToast(null), 3000);
+    setDistributing(false);
+  }, [unassignedCases, pathologists]);
+
+  const handleAssign = async (caseId: string) => {
+    const pathologist = selectedPathologist[caseId];
+    if (!pathologist) return;
+
+    setAssigning(caseId);
+    const { error } = await supabase
+      .from("cases")
+      .update({ assigned_pathologist: pathologist })
+      .eq("id", caseId);
+
+    if (error) {
+      console.error("Assign error:", JSON.stringify(error, null, 2));
+      setAssigning(null);
+      return;
+    }
+
+    setCases((prev) =>
+      prev.map((c) =>
+        c.id === caseId ? { ...c, assigned_pathologist: pathologist } : c
+      )
+    );
+    setSelectedPathologist((prev) => {
+      const next = { ...prev };
+      delete next[caseId];
+      return next;
+    });
+    setAssigning(null);
+  };
+
+  const handleReassign = async (caseId: string) => {
+    const pathologist = reassignPathologist[caseId];
+    if (!pathologist) return;
+
+    setReassigningCaseId(caseId);
+    const { error } = await supabase
+      .from("cases")
+      .update({ assigned_pathologist: pathologist })
+      .eq("id", caseId);
+
+    if (error) {
+      console.error("Reassign error:", JSON.stringify(error, null, 2));
+      setReassigningCaseId(null);
+      return;
+    }
+
+    setCases((prev) =>
+      prev.map((c) =>
+        c.id === caseId ? { ...c, assigned_pathologist: pathologist } : c
+      )
+    );
+    setReassignPathologist((prev) => {
+      const next = { ...prev };
+      delete next[caseId];
+      return next;
+    });
+    setReassigningCaseId(null);
+    setToast("Reassigned successfully.");
+    setTimeout(() => setToast(null), 2000);
+  };
+
+  return (
+    <div
+      className={cn(
+        "flex min-h-screen flex-col bg-zinc-950",
+        inter.variable
+      )}
+      style={{ fontFamily: "var(--font-inter), sans-serif" }}
+    >
+      {/* Header - Dynamic based on view */}
+      <header className="sticky top-0 z-40 flex flex-col gap-2 border-b border-zinc-800/80 bg-zinc-950/80 px-6 py-4 backdrop-blur-md">
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight text-zinc-50">
+              {view === "desk" && "Coordinator Tower"}
+              {view === "analytics" && "Operations Center"}
+              {view === "explorer" && "Case Explorer"}
+            </h1>
+            <p className="text-sm text-zinc-500">
+              {view === "desk" && "Case flow and pathologist assignment"}
+              {view === "analytics" && "Analytics, KPIs and AI Insights"}
+              {view === "explorer" && "Global case search and filtering"}
+            </p>
+          </div>
+        </div>
+      </header>
+
+      {/* Main - Two columns (desk) or full width (analytics/explorer) */}
+      <div className="flex flex-1 min-h-0">
+        {view === "desk" && (
+          <>
+        {/* Left - Main content */}
+        <main className="flex-1 overflow-auto px-8 py-10">
+          <div className="mx-auto max-w-4xl space-y-10">
+            {/* KPI Ribbon */}
+            <section className="grid grid-cols-1 gap-6 sm:grid-cols-3">
+              <div
+                className={cn(
+                  statCardBase,
+                  "flex flex-col gap-2"
+                )}
+              >
+                <span className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-zinc-500">
+                  <Scissors className="size-4" />
+                  Awaiting Macro
+                </span>
+                <span className="text-4xl font-bold tracking-tight text-zinc-50">
+                  {awaitingMacro.length}
+                </span>
+              </div>
+              <div
+                className={cn(
+                  statCardBase,
+                  "flex flex-col gap-2"
+                )}
+              >
+                <span className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-zinc-500">
+                  <Microscope className="size-4" />
+                  Awaiting Lab
+                </span>
+                <span className="text-4xl font-bold tracking-tight text-zinc-50">
+                  {awaitingMicro.length}
+                </span>
+              </div>
+              <div
+                className={cn(
+                  statCardBase,
+                  "flex flex-col gap-2"
+                )}
+              >
+                <span className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-zinc-500">
+                  <Stethoscope className="size-4" />
+                  Ready for Diagnosis
+                </span>
+                <span className="text-4xl font-bold tracking-tight text-zinc-50">
+                  {readyForDiagnosis.length}
+                </span>
+              </div>
+            </section>
+
+            {/* Assignment Desk */}
+            <section className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <h2 className="text-base font-semibold text-zinc-100">
+                  Assignment Desk
+                </h2>
+                <Button
+                  onClick={handleAutoDistribute}
+                  disabled={
+                    distributing ||
+                    unassignedCases.length === 0 ||
+                    pathologists.length === 0
+                  }
+                  className={cn(
+                    "rounded-full border border-amber-500/40 bg-amber-500/10 px-5 font-medium text-amber-300 shadow-[0_0_20px_rgba(245,158,11,0.15)] transition-all hover:bg-amber-500/20 hover:border-amber-500/60 hover:shadow-[0_0_24px_rgba(245,158,11,0.25)] disabled:opacity-50 disabled:hover:bg-amber-500/10 disabled:hover:border-amber-500/40"
+                  )}
+                >
+                  <Sparkles className="mr-2 size-4" />
+                  {distributing ? "Distributing..." : "Auto-Distribute Workload"}
+                </Button>
+              </div>
+              <div className="overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-900/50 backdrop-blur-md">
+                {loading ? (
+                  <div className="flex items-center justify-center py-16">
+                    <p className="text-sm text-zinc-500">Loading...</p>
+                  </div>
+                ) : unassignedCases.length === 0 ? (
+                  <div className="py-16 text-center text-sm text-zinc-500">
+                    No cases awaiting assignment
+                  </div>
+                ) : (
+                  <div className="divide-y divide-zinc-700">
+                    {unassignedCases.map((c) => (
+                      <div
+                        key={c.id}
+                        className="flex flex-wrap items-center justify-between gap-4 px-6 py-4 transition-colors hover:bg-zinc-800/30"
+                      >
+                        <div className="min-w-0 shrink">
+                          <p className="font-medium text-zinc-100">
+                            {c.patient_name}
+                          </p>
+                          <p className="font-mono text-sm text-zinc-500">
+                            {c.id}
+                          </p>
+                          <p className="mt-0.5 text-sm text-zinc-400">
+                            {c.specimen_type ?? "—"}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <select
+                            value={selectedPathologist[c.id] ?? ""}
+                            onChange={(e) =>
+                              setSelectedPathologist((prev) => ({
+                                ...prev,
+                                [c.id]: e.target.value,
+                              }))
+                            }
+                            className="rounded-lg border border-zinc-600 bg-zinc-800/80 px-4 py-2 text-sm text-zinc-200 focus:border-zinc-500 focus:outline-none focus:ring-1 focus:ring-zinc-500"
+                          >
+                            <option value="">Select pathologist</option>
+                            {pathologists.map((p) => (
+                              <option key={p.id} value={p.name}>
+                                {p.name}
+                              </option>
+                            ))}
+                          </select>
+                          <Button
+                            size="sm"
+                            disabled={
+                              !selectedPathologist[c.id] ||
+                              assigning === c.id
+                            }
+                            onClick={() => handleAssign(c.id)}
+                            className="rounded-full bg-blue-600 px-4 font-medium text-white hover:bg-blue-500 disabled:opacity-50"
+                          >
+                            {assigning === c.id ? "Assigning..." : "Assign"}
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Active Assignments */}
+              <h2 className="mt-8 text-base font-semibold text-zinc-100">
+                Active Assignments
+              </h2>
+              <div className="overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-900/50 backdrop-blur-md">
+                {loading ? (
+                  <div className="flex items-center justify-center py-12">
+                    <p className="text-sm text-zinc-500">Loading...</p>
+                  </div>
+                ) : assignedCases.length === 0 ? (
+                  <div className="py-12 text-center text-sm text-zinc-500">
+                    No assigned cases in progress
+                  </div>
+                ) : (
+                  <div className="divide-y divide-zinc-700">
+                    {assignedCases.map((c) => (
+                      <div
+                        key={c.id}
+                        className="flex flex-wrap items-center justify-between gap-4 px-6 py-4 transition-colors hover:bg-zinc-800/30"
+                      >
+                        <div className="min-w-0 shrink space-y-1">
+                          <div className="flex items-baseline gap-2">
+                            <p className="font-mono text-sm font-medium text-zinc-300">
+                              {c.id}
+                            </p>
+                            <p className="font-medium text-zinc-100">
+                              {c.patient_name}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-3 text-sm text-zinc-400">
+                            <span>{c.specimen_type ?? "—"}</span>
+                            <span>•</span>
+                            <span>DOB: {formatDob(c.dob)}</span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {reassigningCaseId === c.id ? (
+                            <div className="flex items-center gap-2">
+                              <select
+                                value={reassignPathologist[c.id] ?? c.assigned_pathologist ?? ""}
+                                onChange={(e) =>
+                                  setReassignPathologist((prev) => ({
+                                    ...prev,
+                                    [c.id]: e.target.value,
+                                  }))
+                                }
+                                className="rounded-lg border border-zinc-600 bg-zinc-800/80 px-3 py-1.5 text-sm text-zinc-200 focus:border-zinc-500 focus:outline-none focus:ring-1 focus:ring-zinc-500"
+                              >
+                                {[
+                                  ...pathologists,
+                                  ...(c.assigned_pathologist &&
+                                  !pathologists.some((p) => p.name === c.assigned_pathologist)
+                                    ? [{ id: "current", name: c.assigned_pathologist, is_active: true }]
+                                    : []),
+                                ].map((p) => (
+                                  <option key={p.id} value={p.name}>
+                                    {p.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <Button
+                                size="sm"
+                                onClick={() => handleReassign(c.id)}
+                                className="rounded-full bg-blue-600 px-3 text-xs hover:bg-blue-500"
+                              >
+                                Save
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => {
+                                  setReassigningCaseId(null);
+                                  setReassignPathologist((prev) => {
+                                    const next = { ...prev };
+                                    delete next[c.id];
+                                    return next;
+                                  });
+                                }}
+                                className="rounded-full px-3 text-xs text-zinc-400 hover:text-zinc-200"
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                          ) : (
+                            <>
+                              <span className="rounded-full bg-violet-500/20 px-3 py-1 text-xs font-medium text-violet-300">
+                                {c.assigned_pathologist}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReassigningCaseId(c.id);
+                                  setReassignPathologist((prev) => ({
+                                    ...prev,
+                                    [c.id]: c.assigned_pathologist ?? "",
+                                  }));
+                                }}
+                                className="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-zinc-700/60 hover:text-zinc-300"
+                                title="Reassign"
+                              >
+                                <Pencil className="size-3.5" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
+        </main>
+
+        {/* Right - Pathologist Workload */}
+        <aside className="w-72 shrink-0 border-l border-zinc-800/80 bg-zinc-950/50 p-6 backdrop-blur-sm">
+          <h3 className="mb-4 flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-zinc-500">
+            <Users className="size-4" />
+            Pathologist Workload
+          </h3>
+          <div className="space-y-3">
+            {pathologistWorkload.length === 0 ? (
+              <p className="text-sm text-zinc-500">
+                No pathologists. Run the pathologists migration.
+              </p>
+            ) : (
+              pathologistWorkload.map(({ name, count }) => (
+              <div
+                key={name}
+                className="flex items-center justify-between rounded-xl border border-zinc-700/60 bg-white/5 px-4 py-3"
+              >
+                <span className="text-sm font-medium text-zinc-200">
+                  {name}
+                </span>
+                <span
+                  className={cn(
+                    "rounded-full px-2.5 py-0.5 text-xs font-medium",
+                    count > 0
+                      ? "bg-blue-500/20 text-blue-300"
+                      : "bg-zinc-700/60 text-zinc-500"
+                  )}
+                >
+                  {count} open
+                </span>
+              </div>
+            ))
+            )}
+          </div>
+        </aside>
+          </>
+        )}
+
+        {view === "analytics" && (
+          <main className="flex-1 overflow-auto px-8 py-10">
+            <div className="mx-auto max-w-6xl space-y-8">
+              {/* Time Period Filter */}
+              <div className="flex items-center gap-2">
+                <span className="text-sm text-zinc-500">Time Period:</span>
+                <select
+                  value={timePeriod}
+                  onChange={(e) => setTimePeriod(e.target.value)}
+                  className="rounded-lg border border-zinc-600 bg-zinc-800/80 px-4 py-2 text-sm text-zinc-200 focus:border-zinc-500 focus:outline-none focus:ring-1 focus:ring-zinc-500"
+                >
+                  <option value="today">Today</option>
+                  <option value="this_week">This Week</option>
+                  <option value="this_month">This Month</option>
+                  <option value="last_month">Last Month</option>
+                </select>
+              </div>
+
+              {/* KPI Cards */}
+              <section className="grid grid-cols-1 gap-6 sm:grid-cols-3">
+                <div className={cn(statCardBase, "flex flex-col gap-2 border-emerald-500/20 bg-emerald-500/5")}>
+                  <span className="text-xs font-medium uppercase tracking-wider text-emerald-400">
+                    Average Lead Time
+                  </span>
+                  <span className="text-4xl font-bold text-emerald-300">{analyticsKpis.leadTime} Days</span>
+                  <span className="text-xs text-emerald-400/80">{analyticsKpis.leadTimeDelta}</span>
+                </div>
+                <div className={cn(statCardBase, "flex flex-col gap-2 border-blue-500/20 bg-blue-500/5")}>
+                  <span className="text-xs font-medium uppercase tracking-wider text-blue-400">
+                    Processed Cases
+                  </span>
+                  <span className="text-4xl font-bold text-blue-300">{analyticsKpis.processed}</span>
+                  <span className="text-xs text-zinc-500">Finalized / Reported</span>
+                </div>
+                <div className={cn(statCardBase, "flex flex-col gap-2 border-red-500/20 bg-red-500/5")}>
+                  <span className="text-xs font-medium uppercase tracking-wider text-red-400">
+                    Current Bottleneck
+                  </span>
+                  <span className="text-2xl font-bold text-red-300">{analyticsKpis.bottleneckName}</span>
+                  <span className="text-xs text-red-400/80">{analyticsKpis.bottleneckCount} cases waiting</span>
+                </div>
+              </section>
+
+              {/* Pathologist Workload + AI Insights */}
+              <div className="grid grid-cols-1 gap-8 lg:grid-cols-3">
+                <div className="lg:col-span-2 space-y-4">
+                  <h2 className="text-base font-semibold text-zinc-100">
+                    Pathologist Workload
+                  </h2>
+                  <div className="space-y-3">
+                    {analyticsPathologistWorkload.map(({ name, count }) => (
+                      <div key={name} className="rounded-xl border border-zinc-700/60 bg-zinc-900/30 p-4">
+                        <div className="mb-2 flex items-center justify-between text-sm">
+                          <span className="font-medium text-zinc-200">{name}</span>
+                          <span className="text-zinc-400">{count} cases</span>
+                        </div>
+                        <div className="h-2 overflow-hidden rounded-full bg-zinc-800">
+                          <div
+                            className="h-full rounded-full bg-blue-500 transition-all"
+                            style={{ width: `${(count / analyticsMaxLoad) * 100}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-violet-500/20 bg-violet-500/5 p-6 shadow-[0_0_24px_rgba(139,92,246,0.15)] backdrop-blur-md">
+                  <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-violet-300">
+                    <Lightbulb className="size-4" />
+                    AI Operations Insights
+                  </h2>
+                  <div className="space-y-3">
+                    <div className="flex gap-2 rounded-lg border border-amber-500/20 bg-amber-500/10 px-4 py-3">
+                      <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-400" />
+                      <p className="text-sm text-amber-200">
+                        Dr. Bianchi&apos;s queue is exceeding SLA by 15%
+                      </p>
+                    </div>
+                    <div className="flex gap-2 rounded-lg border border-blue-500/20 bg-blue-500/10 px-4 py-3">
+                      <Lightbulb className="mt-0.5 size-4 shrink-0 text-blue-400" />
+                      <p className="text-sm text-blue-200">
+                        Histology Lab operating at 92% capacity
+                      </p>
+                    </div>
+                    <div className="flex gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-4 py-3">
+                      <Lightbulb className="mt-0.5 size-4 shrink-0 text-emerald-400" />
+                      <p className="text-sm text-emerald-200">
+                        Consider redistributing 3 cases from Dr. Rossi
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </main>
+        )}
+
+        {view === "explorer" && (
+          <main className="flex-1 overflow-auto px-8 py-10">
+            <div className="mx-auto max-w-6xl space-y-6">
+              {/* Filters */}
+              <div className="flex flex-wrap items-center gap-4">
+                <select
+                  value={explorerPathologist}
+                  onChange={(e) => setExplorerPathologist(e.target.value)}
+                  className="rounded-lg border border-zinc-600 bg-zinc-800/80 px-4 py-2 text-sm text-zinc-200 focus:border-zinc-500 focus:outline-none focus:ring-1 focus:ring-zinc-500"
+                >
+                  <option value="">All Pathologists</option>
+                  {pathologists.map((p) => (
+                    <option key={p.id} value={p.name}>{p.name}</option>
+                  ))}
+                </select>
+                <select
+                  value={explorerStatus}
+                  onChange={(e) => setExplorerStatus(e.target.value)}
+                  className="rounded-lg border border-zinc-600 bg-zinc-800/80 px-4 py-2 text-sm text-zinc-200 focus:border-zinc-500 focus:outline-none focus:ring-1 focus:ring-zinc-500"
+                >
+                  <option value="">All Statuses</option>
+                  <option value="registered">Registered</option>
+                  <option value="macro_done">Macro Done</option>
+                  <option value="processing">Processing</option>
+                  <option value="diagnosis_pending">Diagnosis Pending</option>
+                  <option value="reported">Reported</option>
+                  <option value="archived">Archived</option>
+                </select>
+                <select
+                  value={explorerIntakeDate}
+                  onChange={(e) => setExplorerIntakeDate(e.target.value)}
+                  className="rounded-lg border border-zinc-600 bg-zinc-800/80 px-4 py-2 text-sm text-zinc-200 focus:border-zinc-500 focus:outline-none focus:ring-1 focus:ring-zinc-500"
+                >
+                  <option value="">All Dates</option>
+                  <option value="today">Today</option>
+                  <option value="week">This Week</option>
+                  <option value="month">This Month</option>
+                </select>
+              </div>
+
+              {/* Case Table */}
+              <div className="overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-900/50 backdrop-blur-md">
+                <div className="overflow-x-auto">
+                  <table className="w-full">
+                    <thead>
+                      <tr className="border-b border-zinc-700 bg-zinc-800/80">
+                        <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-zinc-400">Case ID</th>
+                        <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-zinc-400">Patient Name</th>
+                        <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-zinc-400">Current Status</th>
+                        <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-zinc-400">Assigned Pathologist</th>
+                        <th className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-zinc-400">Lead Time</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {explorerCases.map((c) => (
+                        <tr key={c.id} className="border-b border-zinc-700/60 transition-colors hover:bg-zinc-800/30">
+                          <td className="px-6 py-4 font-mono text-sm text-zinc-300">{c.id}</td>
+                          <td className="px-6 py-4 font-medium text-zinc-100">{c.patient_name}</td>
+                          <td className="px-6 py-4">
+                            <span className={cn(
+                              "inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium",
+                              c.status === "registered" && "bg-amber-500/20 text-amber-300",
+                              c.status === "macro_done" && "bg-blue-500/20 text-blue-300",
+                              (c.status === "processing" || c.status === "diagnosis_pending") && "bg-violet-500/20 text-violet-300",
+                              (c.status === "reported" || c.status === "archived") && "bg-emerald-500/20 text-emerald-300",
+                              !["registered","macro_done","processing","diagnosis_pending","reported","archived"].includes(c.status) && "bg-zinc-500/20 text-zinc-400"
+                            )}>
+                              {c.status.replace(/_/g, " ")}
+                            </span>
+                          </td>
+                          <td className="px-6 py-4 text-sm text-zinc-400">{c.assigned_pathologist ?? "—"}</td>
+                          <td className="px-6 py-4 text-right font-mono text-sm text-zinc-400">
+                            {Math.floor(Math.random() * 10) + 1} days
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {explorerCases.length === 0 && (
+                  <div className="py-16 text-center text-sm text-zinc-500">
+                    No cases match the filters.
+                  </div>
+                )}
+              </div>
+            </div>
+          </main>
+        )}
+      </div>
+
+      {/* Toast */}
+      {toast && (
+        <div className="fixed bottom-8 left-1/2 z-[110] -translate-x-1/2 rounded-xl border border-emerald-500/40 bg-emerald-500/20 px-6 py-3 text-sm font-medium text-emerald-300 shadow-lg backdrop-blur-md">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
