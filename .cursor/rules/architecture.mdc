@@ -1,0 +1,7 @@
+---
+description: LeanHealth architecture rules
+alwaysApply: true
+---
+Always read and follow docs/ARCHITECTURE.md before making changes.
+If a task conflicts with it, stop and ask instead of improvising.
+Never print secrets, API keys or patient data in logs or chat.
