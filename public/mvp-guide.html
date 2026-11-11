@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LeanLab — ce que fait le MVP et comment s’en servir</title>
+<style>
+  :root{
+    --ink:#f4f4f5; --ink2:#a1a1aa; --ink3:#71717a; --line:#3f3f46;
+    --bg:#09090b; --card:#18181b; --blue:#60a5fa; --amber:#fbbf24; --green:#34d399;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:16px/1.55 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}
+  .wrap{max-width:920px;margin:0 auto;padding:40px 22px 80px}
+  .kicker{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--blue);font-weight:700}
+  h1{font-size:32px;line-height:1.15;margin:8px 0 10px;letter-spacing:-.03em}
+  h2{font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--blue);margin:36px 0 10px}
+  h3{font-size:17px;margin:0 0 6px}
+  p{margin:8px 0;color:var(--ink2);max-width:72ch}
+  strong{color:var(--ink);font-weight:650}
+  a{color:var(--blue)}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em;
+    background:#27272a;padding:.1em .35em;border-radius:4px;color:#e4e4e7}
+  .lead{font-size:17px;color:var(--ink2);max-width:68ch}
+  .grid{display:grid;gap:10px;margin:14px 0}
+  .g2{grid-template-columns:1fr 1fr}
+  .g3{grid-template-columns:1fr 1fr 1fr}
+  @media(max-width:760px){.g2,.g3{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+  .card p{margin:4px 0;font-size:14.5px}
+  .step{display:grid;grid-template-columns:52px 1fr;gap:12px;padding:14px 0;border-bottom:1px solid #27272a}
+  .step:last-child{border-bottom:none}
+  .n{width:40px;height:40px;border-radius:10px;background:#27272a;color:var(--blue);
+    display:flex;align-items:center;justify-content:center;font-weight:700}
+  .box{border-left:4px solid var(--blue);background:#172033;padding:12px 14px;border-radius:0 10px 10px 0;margin:14px 0}
+  .box.warn{border-color:var(--amber);background:#2a2110}
+  .box.bad{border-color:#f87171;background:#2a1515}
+  .box .lbl{font-size:11px;letter-spacing:.12em;text-transform:uppercase;font-weight:700;color:var(--blue)}
+  .box.warn .lbl{color:var(--amber)} .box.bad .lbl{color:#f87171}
+  .box p{color:var(--ink);max-width:none}
+  table{width:100%;border-collapse:collapse;margin:10px 0;font-size:14.5px}
+  th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+  th{background:#27272a;font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--ink2)}
+  footer{margin-top:28px;font-size:12px;color:var(--ink3)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<p class="kicker">LeanLab · MVP · mode d’emploi</p>
+<h1>Ce que fait le MVP, et comment s’en servir</h1>
+<p class="lead">LeanLab est une maquette fonctionnelle du circuit d’un laboratoire d’anatomie pathologique. On y suit un dossier de l’arrivée du prélèvement jusqu’au compte rendu et à une facture de démonstration. Ce n’est pas un logiciel de laboratoire homologué, et il ne doit pas recevoir de vrais patients.</p>
+
+<div class="box bad">
+  <div class="lbl">Données</div>
+  <p>Uniquement des cas fictifs. La page <code>/seed</code> fabrique des noms italiens au hasard. Ne jamais y coller un nom, une date de naissance, un code fiscal ou une demande réelle.</p>
+</div>
+
+<h2>En une phrase</h2>
+<p>L’application est un site <strong>Next.js</strong>. Les écrans parlent directement à une base <strong>Supabase</strong> (Postgres) : dossiers, prélèvements, blocs, lames, pathologistes. La barre du bas fait changer de poste de travail. Tout le monde voit les mêmes dossiers, parce qu’il n’y a pas encore de comptes utilisateurs.</p>
+
+<div class="grid g3">
+  <div class="card"><h3>Ce que c’est</h3><p>Un fil de postes : accueil, macroscopie, technique, coordination, lecture, facturation.</p></div>
+  <div class="card"><h3>Ce que ce n’est pas</h3><p>Ni un SGL/LIS de remplacement, ni un viewer de lames, ni une IA qui signe un diagnostic.</p></div>
+  <div class="card"><h3>Où vivent les données</h3><p>Dans le projet Supabase déjà branché. Le navigateur lit et écrit avec la clé publique.</p></div>
+</div>
+
+<h2>La barre du bas</h2>
+<p>Elle est toujours là. Chaque icône est un rôle, pas un menu de réglages.</p>
+<table>
+  <tr><th>Bouton</th><th>Adresse</th><th>À quoi il sert</th></tr>
+  <tr><td><strong>Home</strong></td><td><code>/</code></td><td>Chercher un dossier par numéro ou par nom. Le résultat ouvre la lecture.</td></tr>
+  <tr><td><strong>Accessioning</strong></td><td><code>/acceptance</code></td><td>Enregistrer un dossier : patient fictif, type de prélèvement, urgence, éventuellement une photo ou un PDF de demande.</td></tr>
+  <tr><td><strong>Macro</strong></td><td><code>/macro</code></td><td>File de macroscopie. Ouvrir un dossier, décrire, créer des blocs (cassettes) et des lames.</td></tr>
+  <tr><td><strong>Lab</strong></td><td><code>/micro</code></td><td>File technique : dossiers déjà macroscopiés, lames à traiter, statut des lames.</td></tr>
+  <tr><td><strong>Coord</strong></td><td><code>/coordinator</code></td><td>Répartir les dossiers entre pathologistes, voir une file, des indicateurs, un explorateur.</td></tr>
+  <tr><td><strong>Pathologist</strong></td><td><code>/diagnosis</code></td><td>Liste de lecture, puis le dossier : description, diagnostic, colorations supplémentaires, signature.</td></tr>
+  <tr><td><strong>Billing</strong></td><td><code>/billing</code></td><td>Dossiers signés. Montants de démo (pas un tarif réel) et export PDF.</td></tr>
+</table>
+
+<h2>Parcours de démo, dans l’ordre</h2>
+
+<div class="step">
+  <div class="n">1</div>
+  <div>
+    <h3>Remplir la base, si elle est vide</h3>
+    <p>Aller sur <code>/seed</code>. Le bouton crée des dossiers fictifs, avec prélèvement, bloc et lame. On peut aussi coller une URL d’image de lame déjà publique dans le stockage. Ensuite revenir à l’accueil.</p>
+  </div>
+</div>
+<div class="step">
+  <div class="n">2</div>
+  <div>
+    <h3>Ou créer un dossier à la main</h3>
+    <p><strong>Accessioning</strong>, puis nouveau dossier. Renseigner un nom inventé, une date de naissance inventée, l’organe (peau, côlon, foie…). Cocher urgent si on veut le voir remonter. Enregistrer. Le statut de départ est <code>registered</code> — en attente de macroscopie.</p>
+    <p>Si l’IA de démo est allumée, on peut déposer une image de demande : l’appli tente d’en extraire le nom, la date, le médecin, le type de prélèvement. Sans IA, on saisit tout soi-même. Cette extraction est un essai, pas un dispositif médical.</p>
+  </div>
+</div>
+<div class="step">
+  <div class="n">3</div>
+  <div>
+    <h3>Macroscopie</h3>
+    <p><strong>Macro</strong>, ouvrir le dossier, écrire la description, ajouter un ou plusieurs blocs. À la fin le dossier passe vers le laboratoire (<code>macro_done</code>).</p>
+  </div>
+</div>
+<div class="step">
+  <div class="n">4</div>
+  <div>
+    <h3>Technique</h3>
+    <p><strong>Lab</strong> ne montre que les dossiers déjà passés en macroscopie, en cours, ou en attente de diagnostic. On y voit les lames rattachées aux blocs. Une lame peut être marquée prête.</p>
+  </div>
+</div>
+<div class="step">
+  <div class="n">5</div>
+  <div>
+    <h3>Coordination</h3>
+    <p><strong>Coord</strong> est le bureau d’affectation. On assigne un pathologiste à un dossier, ou on répartit la file. Les autres vues (indicateurs, explorateur) filtrent la même liste. C’est le poste qui répond à la question « qui a quoi ».</p>
+  </div>
+</div>
+<div class="step">
+  <div class="n">6</div>
+  <div>
+    <h3>Lecture et signature</h3>
+    <p><strong>Pathologist</strong>, ouvrir le dossier. On y trouve la description microscopique, le texte de diagnostic, les champs immunohistochimie et biologie moléculaire. On peut demander une coloration de plus (HES, IHC, PAS, etc.) : cela crée une lame et renvoie le dossier vers la technique. Signer passe le statut à <code>reported</code>.</p>
+    <p>Les images de lames affichées sont des exemples stockés dans Supabase, pas le scanner du laboratoire.</p>
+  </div>
+</div>
+<div class="step">
+  <div class="n">7</div>
+  <div>
+    <h3>Facture de démonstration</h3>
+    <p><strong>Billing</strong> liste les dossiers signés. Les prix (base, IHC, moléculaire) sont des chiffres en dur pour la démo. Le PDF est un document de présentation, pas une facture hospitalière.</p>
+  </div>
+</div>
+<div class="step">
+  <div class="n">8</div>
+  <div>
+    <h3>Retrouver un dossier</h3>
+    <p><strong>Home</strong>. Taper le numéro ou le nom. Les pastilles disent où il en est : en attente de macro, au labo, chez le pathologiste, terminé.</p>
+  </div>
+</div>
+
+<h2>Ce que la base retient</h2>
+<table>
+  <tr><th>Table</th><th>Contenu</th></tr>
+  <tr><td><code>cases</code></td><td>Numéro, nom, date de naissance, statut, urgence, pathologiste assigné, textes cliniques et de diagnostic.</td></tr>
+  <tr><td><code>specimens</code></td><td>Prélèvements d’un dossier (étiquette A, B…).</td></tr>
+  <tr><td><code>blocks</code></td><td>Blocs / cassettes, rattachés au prélèvement.</td></tr>
+  <tr><td><code>slides</code></td><td>Lames : coloration, statut, image éventuelle.</td></tr>
+  <tr><td><code>pathologists</code> / <code>doctors</code></td><td>Noms pour l’affectation. Pas des comptes de connexion.</td></tr>
+</table>
+<p>Statuts utiles à lire à l’écran : <code>registered</code> (arrivé), <code>macro_done</code> (macro faite), <code>processing</code> ou <code>diagnosis_pending</code> (en lecture ou en examen complémentaire), <code>reported</code> (signé).</p>
+
+<div class="box warn">
+  <div class="lbl">Limite actuelle</div>
+  <p>Les règles d’accès Supabase laissent lire et écrire avec la clé publique. C’est acceptable pour une démo sur données fictives. Ce n’est pas le modèle du pilote : le document <code>docs/ARCHITECTURE.md</code> décrit la cible (comptes, droits par rôle, données qui ne quittent pas le laboratoire, écritures côté serveur). Le code des écrans n’est pas encore aligné sur ce document.</p>
+</div>
+
+<h2>L’IA</h2>
+<p>Elle est <strong>éteinte par défaut</strong> (<code>AI_PROVIDER=none</code>). En <code>cloud_demo</code>, deux choses s’activent, et seulement sur des documents fictifs :</p>
+<div class="grid g2">
+  <div class="card"><h3>Lecture d’une demande</h3><p>À l’enregistrement, une image ou un PDF peut préremplir le formulaire. L’humain corrige avant d’enregistrer.</p></div>
+  <div class="card"><h3>Reformulation</h3><p>Un texte déjà saisi peut être réécrit plus médicalement, sans ajouter de fait. Si la clé manque, le texte reste tel quel.</p></div>
+</div>
+<p>L’IA ne pose pas de diagnostic et ne signe rien.</p>
+
+<h2>Lancer en local</h2>
+<p>Le code de l’application est le dossier <code>Code/lean-lab</code>. C’est un dépôt Git à part, déjà publié.</p>
+<p>Dans ce dossier :</p>
+<p><code>npm install</code> puis <code>npm run dev</code></p>
+<p>Ouvrir <code>http://localhost:3000</code>. Ce guide est aussi servi à <code>http://localhost:3000/mvp-guide.html</code>.</p>
+<p>Le fichier <code>.env.local</code> (jamais commité) doit contenir les noms suivants, avec les valeurs du projet Supabase de démo :</p>
+<table>
+  <tr><th>Variable</th><th>Rôle</th></tr>
+  <tr><td><code>NEXT_PUBLIC_SUPABASE_URL</code></td><td>Adresse du projet Supabase.</td></tr>
+  <tr><td><code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code></td><td>Clé publique, utilisée par le navigateur.</td></tr>
+  <tr><td><code>AI_PROVIDER</code></td><td><code>none</code> pour la démo sobre. <code>cloud_demo</code> seulement pour tester l’extraction.</td></tr>
+  <tr><td><code>OPENAI_API_KEY</code> et <code>GOOGLE_GENERATIVE_AI_API_KEY</code></td><td>Uniquement si l’IA de démo est allumée. Elles restent sur le serveur.</td></tr>
+</table>
+
+<div class="box bad">
+  <div class="lbl">Avant tout envoi Git</div>
+  <p>Ne pas committer <code>.env.local</code>. Il est déjà ignoré. Ne pas committer non plus la suppression locale du dossier <code>lib/</code> : ces fichiers (<code>supabase.ts</code>, <code>utils.ts</code>) sont encore sur la branche <code>main</code> distante, et l’application ne démarre pas sans eux. Si la suppression n’est pas voulue : <code>git restore lib</code> dans <code>Code/lean-lab</code>.</p>
+</div>
+
+<h2>GitHub, Vercel, Supabase — l’état réel</h2>
+<div class="grid g2">
+  <div class="card">
+    <h3>GitHub</h3>
+    <p>Dépôt déjà en place : <a href="https://github.com/giannicastiglione/lean-lab">giannicastiglione/lean-lab</a>, branche <code>main</code>. On pousse depuis <code>Code/lean-lab</code>, pas depuis le dossier parent des guides d’entretien.</p>
+  </div>
+  <div class="card">
+    <h3>Vercel</h3>
+    <p>Le projet a déjà été déployé depuis ce dépôt. À la racine du repo Git (pas un sous-dossier). Variables d’environnement à recopier dans le projet Vercel, mêmes noms que ci-dessus. <code>AI_PROVIDER=none</code> suffit pour montrer le circuit.</p>
+  </div>
+  <div class="card">
+    <h3>Supabase</h3>
+    <p>Déjà utilisé. Le schéma de référence est <code>supabase/migrations/</code>. Inutile d’en créer un second pour faire tourner cette démo. Un nouveau projet ne sert que si on veut une base vide, séparée de celle qui contient les cas de test.</p>
+  </div>
+  <div class="card">
+    <h3>Ce qu’il ne faut pas faire</h3>
+    <p>Ne pas pousser le dossier LeanHealth entier (guides, extraits, notes) dans ce dépôt applicatif. Ne pas activer l’IA sur de vraies demandes. Ne pas présenter la facture comme un tarif.</p>
+  </div>
+</div>
+
+<footer>LeanLab MVP · guide d’usage · novembre 2026. Le comportement décrit est celui du code actuel. <code>docs/ARCHITECTURE.md</code> décrit la cible du pilote, pas encore l’application telle qu’elle tourne.</footer>
+</div>
+</body>
+</html>
