@@ -24,7 +24,7 @@ There is no `engines` field in `package.json`. Next.js 16 typically expects a re
    ```bash
    npm install
    ```
-3. Ensure Supabase schema/migrations in `lib/supabase-*.sql` have been applied to your project (there is **no** `supabase/` CLI folder in this repo; SQL lives under `lib/`).
+3. Ensure the baseline in `supabase/migrations/` has been applied (`npx supabase db reset` locally, or run migrations against your project). Historical ad-hoc SQL lives under `docs/legacy-sql/` and must not be run.
 4. Start the app:
    ```bash
    npm run dev
@@ -43,15 +43,15 @@ Required / used by application code:
 |------|----------|
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL (`lib/supabase.ts`, pathologist dashboard) |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anon key (client) |
-| `OPENAI_API_KEY` | Diagnosis text polish (`app/actions/ai-polish.ts`) |
-| `GOOGLE_GENERATIVE_AI_API_KEY` | Gemini: scan request + macro refine |
-| `GEMINI_API_KEY` | Optional alias for Gemini in `app/api/test-models/route.ts` (falls back to `GOOGLE_GENERATIVE_AI_API_KEY`) |
+| `OPENAI_API_KEY` | Diagnosis text polish (`app/actions/ai-polish.ts`); gated by `AI_PROVIDER` |
+| `GOOGLE_GENERATIVE_AI_API_KEY` | Gemini: scan request + macro refine; gated by `AI_PROVIDER` |
+| `AI_PROVIDER` | `none` (default) \| `local` \| `eu`. When `none`, AI actions no-op and UI controls are hidden |
 
-Present in the developer’s local `.env.local` but **not referenced in application source** (dependency only / unused):
+Present in the developer’s local `.env.local` but **not referenced in application source**:
 
 | Name | Notes |
 |------|-------|
-| `HUGGINGFACE_API_KEY` | `@huggingface/inference` is in `package.json` but not used in app code |
+| `HUGGINGFACE_API_KEY` | Legacy; Hugging Face package removed from dependencies |
 
 ---
 
@@ -66,7 +66,7 @@ Present in the developer’s local `.env.local` but **not referenced in applicat
 | `pathologists` | Active pathologist list (coordinator / diagnosis identity) |
 | `doctors` | Fallback when `pathologists` query fails (legacy) |
 
-Schema / ad-hoc migration SQL files are under `lib/` (e.g. `lib/supabase-schema.sql`, `lib/supabase-migration-*.sql`, `lib/supabase-rls-policies.sql`). **No `supabase/migrations` directory exists** in this repository.
+Schema changes live only in `supabase/migrations/`. Historical ad-hoc SQL is archived under `docs/legacy-sql/` and must not be run.
 
 ---
 
@@ -84,32 +84,26 @@ Schema / ad-hoc migration SQL files are under `lib/` (e.g. `lib/supabase-schema.
 | Service | How / where |
 |---------|-------------|
 | **Supabase** (Postgres + Storage + JS client) | `@supabase/supabase-js` throughout UI and pages |
-| **OpenAI API** | `openai` SDK → `gpt-4o-mini` in `app/actions/ai-polish.ts` (`polishTextAction`) |
-| **Google Generative Language / Gemini** | `@google/generative-ai` → `gemini-2.5-flash` in `app/actions/scan-request.ts` and `refineMacroDescriptionAction` in `app/actions/ai-polish.ts`; models list via `https://generativelanguage.googleapis.com/v1beta/models` in `app/api/test-models/route.ts` |
-| **QR Server** | `https://api.qrserver.com/v1/create-qr-code/` for printable accession labels (`components/workflow/NewCaseSheet.tsx`) |
+| **OpenAI API** | `openai` SDK → `gpt-4o-mini` in `app/actions/ai-polish.ts` (`polishTextAction`), only when `AI_PROVIDER` ≠ `none` |
+| **Google Generative Language / Gemini** | `@google/generative-ai` → `gemini-2.5-flash` in `app/actions/scan-request.ts` and `refineMacroDescriptionAction` in `app/actions/ai-polish.ts`, only when `AI_PROVIDER` ≠ `none` |
 
-Not called from application source (declared only): Hugging Face Inference API (`@huggingface/inference`).
+QR labels are generated locally with `react-qr-code` (no external QR host).
 
 ---
 
-## Hardcoded secrets found in source (excluded from zip)
+## Hardcoded secrets (removed from tree)
 
 Values are **not** printed here. Reviewers: rotate these keys if they were ever committed or shared.
 
-| File | Line | Kind |
-|------|------|------|
-| `list-models.js` | 1 | Hardcoded Google API key string assigned to `API_KEY` |
-| `test-google.js` | 4 | Hardcoded Google API key string assigned to `API_KEY` |
+Legacy scratch scripts that held hardcoded Google API key strings have been deleted from the working tree. Prefer env-based keys (`GOOGLE_GENERATIVE_AI_API_KEY`) as used by the Next.js server actions.
 
-These two scripts were **omitted from the review zip**. Prefer env-based keys (`GOOGLE_GENERATIVE_AI_API_KEY`) as used by the Next.js server actions.
-
-### Related non-secret hardcoding (included in zip)
+### Related non-secret hardcoding
 
 | File | Lines | Note |
 |------|-------|------|
 | `app/(workflow)/diagnosis/[id]/diagnosis-client.tsx` | ~231–233 | Hardcoded public Supabase Storage URLs for demo slide images (project host visible; not an API/service-role key) |
 
-`app/actions/ai-polish.ts` logs a truncated prefix of `OPENAI_API_KEY` when present (operational smell; not a committed secret).
+Key-prefix logging in `app/actions/ai-polish.ts` has been removed.
 
 ---
 
@@ -117,7 +111,7 @@ These two scripts were **omitted from the review zip**. Prefer env-based keys (`
 
 - All `.env*` files
 - `*.pem`, `*.key`
-- Scripts holding hardcoded API keys: `list-models.js`, `test-google.js`
+- Former scratch scripts that held hardcoded API keys (deleted in T0)
 - `node_modules/`, `.next/`, `.vercel/`, `.turbo/`, `dist/`, `build/`, `coverage/`, `.git/`
 - `tsconfig.tsbuildinfo` (build artifact)
 - No uploaded clinical documents or data exports were present under `public/` (only static SVG assets)

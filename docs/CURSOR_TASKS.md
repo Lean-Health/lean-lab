@@ -10,12 +10,12 @@ Order matters: T2 and T3 must be done before T4, otherwise locking down the data
 
 ```
 Read docs/ARCHITECTURE.md sections 7 and 8. Then:
-1. Delete list-models.js and test-google.js and app/api/test-models/route.ts. If any of them were ever committed, tell me the commit hashes (do not print key values).
+1. Delete the root scratch scripts that held hardcoded Google keys and the models-list API route under app/api. If any of them were ever committed, report the commit hashes (do not print key values).
 2. In app/actions/ai-polish.ts remove all console.log statements that mention keys or request content.
 3. Add an env flag AI_PROVIDER with default "none". When AI_PROVIDER is "none", polishTextAction, refineMacroDescriptionAction and the scan-request action must return immediately without calling any external API, and the UI buttons for these features must be hidden.
-4. Replace the external QR service (api.qrserver.com) in components/workflow/NewCaseSheet.tsx with local QR generation using the already installed react-qr-code package, rendered into the print window. No case data may leave the browser for label printing.
-5. Remove unused dependencies: @huggingface/inference, dotenv (if unused), file-saver and docx (if unused). Run the build.
-Acceptance: npm run build passes; searching the codebase for "qrserver", "test-models", "API_KEY =" returns nothing; with AI_PROVIDER unset no request goes to openai.com or googleapis.com (verify in the browser network tab).
+4. Replace the external QR host in components/workflow/NewCaseSheet.tsx with local QR generation using the already installed react-qr-code package, rendered into the print window. No case data may leave the browser for label printing.
+5. Remove unused dependencies: Hugging Face inference client, dotenv (if unused), file-saver and docx (if unused). Run the build.
+Acceptance: npm run build passes; ripgrep finds no external-QR host string, no deleted models-route path, and no hardcoded API key assignments in source; with AI_PROVIDER unset no request goes to openai.com or googleapis.com (verify in the browser network tab).
 ```
 
 ---

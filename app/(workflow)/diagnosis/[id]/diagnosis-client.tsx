@@ -21,6 +21,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
 import { polishTextAction } from "@/app/actions/ai-polish";
+import { isAiEnabled } from "@/core/ai/provider";
 
 interface Slide {
   id: string;
@@ -134,6 +135,7 @@ export function DiagnosisClient({
   caseId: string;
 }) {
   const router = useRouter();
+  const aiEnabled = isAiEnabled();
   const [selectedSlideId, setSelectedSlideId] = useState<string | null>(null);
   const [clinicalText, setClinicalText] = useState(
     caseData.clinical_info ?? ""
@@ -335,9 +337,25 @@ export function DiagnosisClient({
 
   const startDictation = (field: FieldKey) => {
     if (typeof window === "undefined") return;
+    type SpeechRecognitionCtor = new () => {
+      lang: string;
+      continuous: boolean;
+      interimResults: boolean;
+      start: () => void;
+      stop: () => void;
+      onresult: ((event: {
+        resultIndex: number;
+        results: ArrayLike<{ 0: { transcript: string }; isFinal?: boolean }>;
+      }) => void) | null;
+      onerror: ((event: { error?: string }) => void) | null;
+      onend: (() => void) | null;
+    };
+    const w = window as Window & {
+      SpeechRecognition?: SpeechRecognitionCtor;
+      webkitSpeechRecognition?: SpeechRecognitionCtor;
+    };
     const SpeechRecognition =
-      (window as any).SpeechRecognition ||
-      (window as any).webkitSpeechRecognition;
+      w.SpeechRecognition || w.webkitSpeechRecognition;
     if (!SpeechRecognition) {
       alert("Speech recognition is not supported in this browser.");
       return;
@@ -351,10 +369,10 @@ export function DiagnosisClient({
     recognition.continuous = false;
     recognition.interimResults = false;
 
-    recognition.onresult = (event: any) => {
+    recognition.onresult = (event) => {
       let transcript = "";
       for (let i = event.resultIndex; i < event.results.length; i++) {
-        transcript += event.results[i][0].transcript;
+        transcript += event.results[i]![0]!.transcript;
       }
       const text = transcript.trim();
       if (!text) return;
@@ -377,7 +395,7 @@ export function DiagnosisClient({
       }
     };
 
-    recognition.onerror = (event: any) => {
+    recognition.onerror = (event) => {
       if (
         event.error === "not-allowed" ||
         event.error === "service-not-allowed"
@@ -961,18 +979,20 @@ export function DiagnosisClient({
                       />
                       Dictate
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleAiPolish("macro")}
-                      disabled={isPolishing}
-                      className="inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-500 hover:bg-zinc-100 disabled:opacity-60"
-                      title="AI Polish"
-                    >
-                      <Sparkles className="mr-1 size-3.5" />
-                      {isPolishing && polishTarget === "macro"
-                        ? "Polishing..."
-                        : "AI Polish"}
-                    </button>
+                    {aiEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => handleAiPolish("macro")}
+                        disabled={isPolishing}
+                        className="inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-500 hover:bg-zinc-100 disabled:opacity-60"
+                        title="AI Polish"
+                      >
+                        <Sparkles className="mr-1 size-3.5" />
+                        {isPolishing && polishTarget === "macro"
+                          ? "Polishing..."
+                          : "AI Polish"}
+                      </button>
+                    )}
                   </div>
                 </div>
                 <Textarea
@@ -1034,18 +1054,20 @@ export function DiagnosisClient({
                         />
                         Dictate
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleAiPolish("immuno")}
-                        disabled={isPolishing}
-                        className="inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-500 hover:bg-zinc-100 disabled:opacity-60"
-                        title="AI Polish"
-                      >
-                        <Sparkles className="mr-1 size-3.5" />
-                        {isPolishing && polishTarget === "immuno"
-                          ? "Polishing..."
-                          : "AI Polish"}
-                      </button>
+                      {aiEnabled && (
+                        <button
+                          type="button"
+                          onClick={() => handleAiPolish("immuno")}
+                          disabled={isPolishing}
+                          className="inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-500 hover:bg-zinc-100 disabled:opacity-60"
+                          title="AI Polish"
+                        >
+                          <Sparkles className="mr-1 size-3.5" />
+                          {isPolishing && polishTarget === "immuno"
+                            ? "Polishing..."
+                            : "AI Polish"}
+                        </button>
+                      )}
                     </div>
                     <Textarea
                       placeholder="IHC findings..."
@@ -1108,18 +1130,20 @@ export function DiagnosisClient({
                         />
                         Dictate
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleAiPolish("molecular")}
-                        disabled={isPolishing}
-                        className="inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-500 hover:bg-zinc-100 disabled:opacity-60"
-                        title="AI Polish"
-                      >
-                        <Sparkles className="mr-1 size-3.5" />
-                        {isPolishing && polishTarget === "molecular"
-                          ? "Polishing..."
-                          : "AI Polish"}
-                      </button>
+                      {aiEnabled && (
+                        <button
+                          type="button"
+                          onClick={() => handleAiPolish("molecular")}
+                          disabled={isPolishing}
+                          className="inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-500 hover:bg-zinc-100 disabled:opacity-60"
+                          title="AI Polish"
+                        >
+                          <Sparkles className="mr-1 size-3.5" />
+                          {isPolishing && polishTarget === "molecular"
+                            ? "Polishing..."
+                            : "AI Polish"}
+                        </button>
+                      )}
                     </div>
                     <Textarea
                       placeholder="Molecular findings..."
@@ -1160,18 +1184,20 @@ export function DiagnosisClient({
                       />
                       Dictate
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleAiPolish("diagnosis")}
-                      disabled={isPolishing}
-                      className="inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-500 hover:bg-zinc-100 disabled:opacity-60"
-                      title="AI Polish"
-                    >
-                      <Sparkles className="mr-1 size-3.5" />
-                      {isPolishing && polishTarget === "diagnosis"
-                        ? "Polishing..."
-                        : "AI Polish"}
-                    </button>
+                    {aiEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => handleAiPolish("diagnosis")}
+                        disabled={isPolishing}
+                        className="inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-500 hover:bg-zinc-100 disabled:opacity-60"
+                        title="AI Polish"
+                      >
+                        <Sparkles className="mr-1 size-3.5" />
+                        {isPolishing && polishTarget === "diagnosis"
+                          ? "Polishing..."
+                          : "AI Polish"}
+                      </button>
+                    )}
                   </div>
                 </div>
                 <Textarea

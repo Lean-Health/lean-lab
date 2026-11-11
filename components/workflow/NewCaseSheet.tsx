@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useMemo, useState, useCallback, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import QRCode from "react-qr-code";
 import { Upload, ScanLine, Loader2, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,7 @@ import {
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
+import { isAiEnabled } from "@/core/ai/provider";
 import { Inter } from "next/font/google";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
@@ -102,31 +104,48 @@ function formatDob(dob: string): string {
   return `${day}/${month}/${year}`;
 }
 
-function printLabels(
+/** Render a QR as inline SVG locally (no network). */
+async function renderQrSvg(value: string, size = 60): Promise<string> {
+  const container = document.createElement("div");
+  container.style.cssText =
+    "position:fixed;left:-9999px;top:0;width:0;height:0;overflow:hidden;";
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  root.render(createElement(QRCode, { value, size, level: "M" }));
+  await new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  });
+  const svg = container.querySelector("svg");
+  const html = svg ? svg.outerHTML : "";
+  root.unmount();
+  container.remove();
+  return html;
+}
+
+async function printLabels(
   caseId: string,
   specimenLabels: string[],
   patientName: string,
   dob: string
-): void {
+): Promise<void> {
   const printWindow = window.open("", "", "width=600,height=400");
   if (!printWindow) {
     alert("Please allow popups to print labels.");
     return;
   }
 
-  const qrBase = "https://api.qrserver.com/v1/create-qr-code/?size=100x100&data=";
   const dobFormatted = formatDob(dob);
   const safePatientName = escapeHtml(patientName || "—");
   const safeCaseId = escapeHtml(caseId);
 
-  const stickers = specimenLabels
-    .map((label) => {
+  const stickers = await Promise.all(
+    specimenLabels.map(async (label) => {
       const fullLabel = `${caseId}-${label}`;
-      const qrUrl = qrBase + encodeURIComponent(fullLabel);
+      const qrSvg = await renderQrSvg(fullLabel, 60);
       const safeLabel = escapeHtml(label);
       return `
         <div class="label-card">
-          <img src="${qrUrl}" alt="" class="qr" />
+          <div class="qr">${qrSvg}</div>
           <div class="details">
             <div class="row case-id">${safeCaseId}</div>
             <div class="row patient" title="${safePatientName}">${safePatientName}</div>
@@ -135,14 +154,14 @@ function printLabels(
           </div>
         </div>`;
     })
-    .join("");
+  );
 
   const html = `
 <!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8">
-  <title>Block Labels - ${caseId}</title>
+  <title>Block Labels - ${escapeHtml(caseId)}</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
@@ -165,6 +184,7 @@ function printLabels(
       color: #000;
     }
     .qr { width: 60px; height: 60px; flex-shrink: 0; }
+    .qr svg { width: 60px; height: 60px; display: block; }
     .details { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
     .row.case-id { font-weight: bold; font-size: 14pt; }
     .row.patient { font-size: 10pt; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -173,7 +193,7 @@ function printLabels(
   </style>
 </head>
 <body>
-  ${stickers}
+  ${stickers.join("")}
 </body>
 </html>`;
 
@@ -193,6 +213,7 @@ function printLabels(
 }
 
 export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseSheetProps) {
+  const aiEnabled = isAiEnabled();
   const [caseId, setCaseId] = useState("");
   const [name, setName] = useState("");
   const [surname, setSurname] = useState("");
@@ -468,7 +489,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
           .filter((s) => s.label.trim())
           .map((s) => s.label.trim());
         if (specimenLabels.length > 0) {
-          printLabels(caseId, specimenLabels, patientName, dob || "");
+          await printLabels(caseId, specimenLabels, patientName, dob || "");
         }
 
         onSave();
@@ -528,7 +549,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
         const specimenLabels = specimens
           .filter((s) => s.label.trim())
           .map((s) => s.label.trim());
-        printLabels(insertedCaseId, specimenLabels, patientName, dob || "");
+        await printLabels(insertedCaseId, specimenLabels, patientName, dob || "");
 
         onSave();
         onClose();
@@ -588,37 +609,39 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
               </label>
             </section>
 
-            {/* AI Scan - prominent at top */}
-            <section className="space-y-2">
-              <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-blue-600/60 bg-blue-950/30 py-6 transition-colors hover:border-blue-500 hover:bg-blue-950/50">
-                <ScanLine className="size-8 text-blue-400" />
-                <span className="text-sm font-medium text-blue-300">
-                  {scanLoading ? (
-                    <span className="flex items-center gap-2">
-                      <Loader2 className="size-4 animate-spin" />
-                      Reading handwriting...
-                    </span>
-                  ) : (
-                    "📄 Scan Request with AI"
-                  )}
-                </span>
-                <span className="text-xs text-zinc-500">
-                  PDF or Image (JPG, PNG, WebP)
-                </span>
-                <Input
-                  type="file"
-                  accept=".pdf,.jpg,.jpeg,.png,.webp"
-                  onChange={handleAiScan}
-                  disabled={scanLoading}
-                  className="hidden"
-                />
-              </label>
-              {scanToast && (
-                <p className="text-sm text-emerald-400">
-                  Data extracted! Form auto-filled.
-                </p>
-              )}
-            </section>
+            {/* AI Scan - hidden when AI_PROVIDER is none */}
+            {aiEnabled && (
+              <section className="space-y-2">
+                <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-blue-600/60 bg-blue-950/30 py-6 transition-colors hover:border-blue-500 hover:bg-blue-950/50">
+                  <ScanLine className="size-8 text-blue-400" />
+                  <span className="text-sm font-medium text-blue-300">
+                    {scanLoading ? (
+                      <span className="flex items-center gap-2">
+                        <Loader2 className="size-4 animate-spin" />
+                        Reading handwriting...
+                      </span>
+                    ) : (
+                      "📄 Scan Request with AI"
+                    )}
+                  </span>
+                  <span className="text-xs text-zinc-500">
+                    PDF or Image (JPG, PNG, WebP)
+                  </span>
+                  <Input
+                    type="file"
+                    accept=".pdf,.jpg,.jpeg,.png,.webp"
+                    onChange={handleAiScan}
+                    disabled={scanLoading}
+                    className="hidden"
+                  />
+                </label>
+                {scanToast && (
+                  <p className="text-sm text-emerald-400">
+                    Data extracted! Form auto-filled.
+                  </p>
+                )}
+              </section>
+            )}
 
             {/* PDF Import (regex fallback) */}
             <section className="space-y-2">

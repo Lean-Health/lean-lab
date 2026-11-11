@@ -21,6 +21,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
 import { refineMacroDescriptionAction } from "@/app/actions/ai-polish";
+import { isAiEnabled } from "@/core/ai/provider";
 import { Inter } from "next/font/google";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
@@ -201,6 +202,7 @@ export function MacroWorkspaceClient({
   caseData: MacroWorkspaceData;
   caseId: string;
 }) {
+  const aiEnabled = isAiEnabled();
   const [specimens, setSpecimens] = useState<Specimen[]>(caseData.specimens ?? []);
   const [macroscopicDescription, setMacroscopicDescription] = useState(
     caseData.macroscopic_description ?? ""
@@ -650,19 +652,21 @@ export function MacroWorkspaceClient({
                     />
                     {isListening ? "Listening..." : "Dictate"}
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleAiRefine}
-                    disabled={isPolishing}
-                    className={cn(
-                      "group inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-all",
-                      "text-zinc-200 hover:bg-zinc-800/80 hover:text-white disabled:opacity-50"
-                    )}
-                    title="Refine with AI"
-                  >
-                    <Sparkles className="size-3.5" />
-                    {isPolishing ? "Refining..." : "Refine AI"}
-                  </button>
+                  {aiEnabled && (
+                    <button
+                      type="button"
+                      onClick={handleAiRefine}
+                      disabled={isPolishing}
+                      className={cn(
+                        "group inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-all",
+                        "text-zinc-200 hover:bg-zinc-800/80 hover:text-white disabled:opacity-50"
+                      )}
+                      title="Refine with AI"
+                    >
+                      <Sparkles className="size-3.5" />
+                      {isPolishing ? "Refining..." : "Refine AI"}
+                    </button>
+                  )}
                 </div>
               </div>
               <Textarea
@@ -678,7 +682,7 @@ export function MacroWorkspaceClient({
       </div>
 
       {/* AI Review Modal */}
-      {isReviewing && (
+      {aiEnabled && isReviewing && (
         <>
           <div
             className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-md"

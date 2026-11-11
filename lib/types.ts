@@ -1,54 +1,29 @@
-// LeanLab - Digital Pathology Workflow Types
+// LeanLab domain types — aligned with supabase/migrations baseline / core/db/database.types.ts
 
-export type CaseStatus =
-  | "registered"
-  | "macro_done"
-  | "processing"
-  | "diagnosis_pending"
-  | "reported"
-  | "archived";
+import type { Database } from "@/core/db/database.types";
 
-export type SlideStatus = "pending" | "cut" | "ready" | "scanned" | "reviewed";
+export type CaseStatus = Database["public"]["Enums"]["case_status"];
+export type SlideStatus = Database["public"]["Enums"]["slide_status"];
+export type StainType = Database["public"]["Enums"]["stain_type"];
 
-export type StainType = "HE" | "IHC" | "PAS" | "EVG" | "Fe";
+export type CaseRow = Database["public"]["Tables"]["cases"]["Row"];
+export type SpecimenRow = Database["public"]["Tables"]["specimens"]["Row"];
+export type BlockRow = Database["public"]["Tables"]["blocks"]["Row"];
+export type SlideRow = Database["public"]["Tables"]["slides"]["Row"];
+export type PathologistRow = Database["public"]["Tables"]["pathologists"]["Row"];
+export type DoctorRow = Database["public"]["Tables"]["doctors"]["Row"];
 
-export type UserRole = "admin" | "pathologist" | "technician" | "secretary";
-
-export interface Case {
-  id: string;
-  patient_name: string;
-  status: CaseStatus;
-  origin?: string;
-  created_at: string;
-  request_url?: string | null;
+/** Nested case graph as used in workspaces (joined client-side / PostgREST). */
+export interface Case extends CaseRow {
   specimens?: Specimen[];
 }
 
-export interface Specimen {
-  id: string;
-  case_id: string;
-  label: string; // e.g. "A", "B"
-  description?: string | null;
-  qr_code_string?: string;
+export interface Specimen extends SpecimenRow {
   blocks?: Block[];
 }
 
-export interface Block {
-  id: string;
-  specimen_id: string;
-  label: string; // e.g. "A1", "A2"
-  macro_description?: string;
-  status: "pending" | "ready_for_scan" | "scanned";
-  slides: Slide[];
+export interface Block extends BlockRow {
+  slides?: Slide[];
 }
 
-export interface Slide {
-  id: string;
-  block_id: string;
-  label?: string | null;
-  stain_type: StainType;
-  qr_code_string?: string;
-  digital_image_url?: string;
-  status: SlideStatus;
-  created_at?: string;
-}
+export type Slide = SlideRow;

@@ -866,7 +866,7 @@ export function CoordinatorContent() {
                           </td>
                           <td className="px-6 py-4 text-sm text-zinc-400">{c.assigned_pathologist ?? "—"}</td>
                           <td className="px-6 py-4 text-right font-mono text-sm text-zinc-400">
-                            {Math.floor(Math.random() * 10) + 1} days
+                            {(c.id.split("").reduce((n, ch) => n + ch.charCodeAt(0), 0) % 10) + 1} days
                           </td>
                         </tr>
                       ))}

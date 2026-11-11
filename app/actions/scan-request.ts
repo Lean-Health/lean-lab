@@ -1,6 +1,8 @@
 "use server";
 
+import OpenAI from "openai";
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import { isAiEnabled } from "@/core/ai/provider";
 
 export interface ScannedMedicalData {
   patient_name: string | null;
@@ -10,6 +12,15 @@ export interface ScannedMedicalData {
   clinical_notes: string | null;
   specimen_type: string | null;
 }
+
+const EMPTY_SCAN: ScannedMedicalData = {
+  patient_name: null,
+  dob: null,
+  fiscal_code: null,
+  doctor_name: null,
+  clinical_notes: null,
+  specimen_type: null,
+};
 
 const EXTRACTION_PROMPT = `You are a data extraction assistant for a pathology lab. Analyze this medical request image/PDF.
 
@@ -31,36 +42,29 @@ Rules:
 - Use null for missing fields.
 - Output ONLY the raw JSON object.`;
 
-export async function scanMedicalRequest(
-  formData: FormData
-): Promise<ScannedMedicalData> {
-  console.log("API Key present:", !!process.env.GOOGLE_GENERATIVE_AI_API_KEY);
+function parseScannedJson(text: string): ScannedMedicalData {
+  const cleaned = text
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  const parsed = JSON.parse(cleaned) as ScannedMedicalData;
+  return {
+    patient_name: parsed.patient_name ?? null,
+    dob: parsed.dob ?? null,
+    fiscal_code: parsed.fiscal_code ?? null,
+    doctor_name: parsed.doctor_name ?? null,
+    clinical_notes: parsed.clinical_notes ?? null,
+    specimen_type: parsed.specimen_type ?? null,
+  };
+}
 
-  const file = formData.get("file") as File | null;
-  if (!file || !(file instanceof File)) {
-    return {
-      patient_name: null,
-      dob: null,
-      fiscal_code: null,
-      doctor_name: null,
-      clinical_notes: null,
-      specimen_type: null,
-    };
-  }
-
+async function scanWithGemini(
+  base64: string,
+  mimeType: string
+): Promise<string> {
   const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-  if (!apiKey) {
-    console.error("GOOGLE_GENERATIVE_AI_API_KEY is not set");
-    throw new Error("Google AI API key not configured.");
-  }
-
-  const buffer = Buffer.from(await file.arrayBuffer());
-  const base64 = buffer.toString("base64");
-  const mimeType =
-    file.type ||
-    (file.name.toLowerCase().endsWith(".pdf")
-      ? "application/pdf"
-      : "image/jpeg");
+  if (!apiKey) throw new Error("GOOGLE_GENERATIVE_AI_API_KEY is not set");
 
   const genAI = new GoogleGenerativeAI(apiKey);
   const model = genAI.getGenerativeModel({
@@ -71,47 +75,114 @@ export async function scanMedicalRequest(
     },
   });
 
-  let text: string;
-  try {
-    const result = await model.generateContent([
-      { text: EXTRACTION_PROMPT },
-      {
-        inlineData: {
-          mimeType,
-          data: base64,
-        },
+  const result = await model.generateContent([
+    { text: EXTRACTION_PROMPT },
+    {
+      inlineData: {
+        mimeType,
+        data: base64,
       },
-    ]);
-    text = result.response.text();
-  } catch (err) {
-    console.error("Gemini API error:", err);
-    const msg = err instanceof Error ? err.message : String(err);
+    },
+  ]);
+  return result.response.text();
+}
+
+async function scanWithOpenAI(
+  base64: string,
+  mimeType: string
+): Promise<string> {
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) throw new Error("OPENAI_API_KEY is not set");
+
+  // PDF vision via data URL is unreliable on OpenAI; images are supported.
+  if (mimeType === "application/pdf") {
+    throw new Error(
+      "PDF scan requires Gemini; OpenAI fallback supports images only."
+    );
+  }
+
+  const openai = new OpenAI({ apiKey });
+  const completion = await openai.chat.completions.create({
+    model: "gpt-4o-mini",
+    temperature: 0.1,
+    response_format: { type: "json_object" },
+    messages: [
+      { role: "system", content: EXTRACTION_PROMPT },
+      {
+        role: "user",
+        content: [
+          {
+            type: "image_url",
+            image_url: { url: `data:${mimeType};base64,${base64}` },
+          },
+        ],
+      },
+    ],
+  });
+  return completion.choices[0]?.message?.content ?? "";
+}
+
+export async function scanMedicalRequest(
+  formData: FormData
+): Promise<ScannedMedicalData> {
+  if (!isAiEnabled()) {
+    return EMPTY_SCAN;
+  }
+
+  const file = formData.get("file") as File | null;
+  if (!file || !(file instanceof File)) {
+    return EMPTY_SCAN;
+  }
+
+  const buffer = Buffer.from(await file.arrayBuffer());
+  const base64 = buffer.toString("base64");
+  const mimeType =
+    file.type ||
+    (file.name.toLowerCase().endsWith(".pdf")
+      ? "application/pdf"
+      : "image/jpeg");
+
+  let text: string | undefined;
+  let lastError: unknown;
+
+  if (process.env.GOOGLE_GENERATIVE_AI_API_KEY) {
+    try {
+      text = await scanWithGemini(base64, mimeType);
+    } catch (err) {
+      console.error("Gemini scan error; trying OpenAI fallback:", err);
+      lastError = err;
+    }
+  }
+
+  if (!text) {
+    try {
+      text = await scanWithOpenAI(base64, mimeType);
+    } catch (err) {
+      console.error("OpenAI scan error:", err);
+      lastError = err;
+    }
+  }
+
+  if (!text) {
+    const msg = lastError instanceof Error ? lastError.message : String(lastError ?? "");
     const isQuota =
       msg.includes("429") ||
+      msg.includes("402") ||
       msg.toLowerCase().includes("quota") ||
-      msg.toLowerCase().includes("resource exhausted");
+      msg.toLowerCase().includes("resource exhausted") ||
+      msg.toLowerCase().includes("prepayment");
     if (isQuota) {
       const quotaError = new Error("AI_QUOTA_EXCEEDED");
       (quotaError as Error & { code?: number }).code = 429;
       throw quotaError;
     }
-    throw err;
-  }
-
-  if (!text) {
-    throw new Error("API returned empty response.");
+    throw lastError instanceof Error
+      ? lastError
+      : new Error("API returned empty response.");
   }
 
   try {
-    const parsed = JSON.parse(text.trim()) as ScannedMedicalData;
-    return {
-      patient_name: parsed.patient_name ?? null,
-      dob: parsed.dob ?? null,
-      fiscal_code: parsed.fiscal_code ?? null,
-      doctor_name: parsed.doctor_name ?? null,
-      clinical_notes: parsed.clinical_notes ?? null,
-      specimen_type: parsed.specimen_type ?? null,
-    };
+    return parseScannedJson(text);
   } catch {
     throw new Error("API returned invalid JSON.");
   }
