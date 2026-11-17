@@ -20,6 +20,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
+import { DICTATION_LANG } from "@/lib/dictation";
 import { polishTextAction } from "@/app/actions/ai-polish";
 import { isAiEnabled } from "@/core/ai/provider";
 
@@ -365,7 +366,7 @@ export function DiagnosisClient({
       recognitionRef.current = null;
     }
     const recognition = new SpeechRecognition();
-    recognition.lang = "it-IT";
+    recognition.lang = DICTATION_LANG;
     recognition.continuous = false;
     recognition.interimResults = false;
 
@@ -502,28 +503,6 @@ export function DiagnosisClient({
     }
   };
 
-  const handleFinalize = async () => {
-    const { error } = await supabase
-      .from("cases")
-      .update({
-        status: "finalized",
-        clinical_info: clinicalText,
-        macroscopic_description: macroText,
-        immuno_text: immunoText,
-        molecular_text: molecularText,
-        diagnosis_text: diagnosisText,
-      })
-      .eq("id", caseId);
-
-    if (error) {
-      setToast({ message: error.message ?? "Failed to finalize", type: "error" });
-      setTimeout(() => setToast(null), 3000);
-      return;
-    }
-    setToast({ message: "Case Finalized!", type: "success" });
-    setTimeout(() => router.push("/dashboard?role=pathologist"), 1000);
-  };
-
   const handleOpenRequestExtraTest = (blockId: string, blockLabel: string) => {
     setRequestStainsBlock({ id: blockId, label: blockLabel });
     setRequestStainsSelected(null);
@@ -594,6 +573,7 @@ export function DiagnosisClient({
       .from("cases")
       .update({
         status: "reported",
+        billing_status: "ready",
         clinical_info: clinicalText,
         macroscopic_description: macroText,
         immuno_text: immunoText,

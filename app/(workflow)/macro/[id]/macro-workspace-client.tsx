@@ -20,6 +20,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
+import { DICTATION_LANG } from "@/lib/dictation";
 import { refineMacroDescriptionAction } from "@/app/actions/ai-polish";
 import { isAiEnabled } from "@/core/ai/provider";
 import { Inter } from "next/font/google";
@@ -280,7 +281,7 @@ export function MacroWorkspaceClient({
       recognitionRef.current = null;
     }
     const recognition = new SpeechRecognition();
-    recognition.lang = "it-IT";
+    recognition.lang = DICTATION_LANG;
     recognition.continuous = false;
     recognition.interimResults = false;
     recognition.onresult = (event: unknown) => {

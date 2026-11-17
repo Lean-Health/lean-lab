@@ -6,7 +6,23 @@ import { supabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Inter } from "next/font/google";
-import { Users, Scissors, Microscope, Stethoscope, Sparkles, Pencil, AlertTriangle, Lightbulb } from "lucide-react";
+import { Users, Scissors, Microscope, Stethoscope, Sparkles, Pencil, AlertTriangle, Lightbulb, CheckCircle2 } from "lucide-react";
+import {
+  CASE_STATUSES,
+  CASE_STATUS_LABELS,
+  normalizeStatus,
+} from "@/core/domain/case-lifecycle";
+import {
+  averageAgeOfOpenCases,
+  bottleneck as findBottleneck,
+  buildInsights,
+  daysSinceIntake,
+  isInPeriod,
+  isOpen,
+  openLoadByPathologist,
+  planDistribution,
+  type Period,
+} from "@/lib/coordinator-metrics";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
@@ -16,23 +32,15 @@ interface Pathologist {
   is_active: boolean;
 }
 
-type CaseStatus =
-  | "registered"
-  | "macro_done"
-  | "processing"
-  | "diagnosis_pending"
-  | "reported"
-  | "archived"
-  | "finalized";
-
 interface CaseRow {
   id: string;
   patient_name: string;
-  status: CaseStatus;
+  status: string;
   specimen_type?: string | null;
   assigned_pathologist?: string | null;
   dob?: string | null;
   created_at?: string | null;
+  is_urgent?: boolean | null;
 }
 
 function formatDob(dob: string | null | undefined): string {
@@ -47,15 +55,6 @@ function formatDob(dob: string | null | undefined): string {
 
 const statCardBase =
   "rounded-2xl border border-zinc-800/60 bg-white/5 px-6 py-6 shadow-lg shadow-black/20 backdrop-blur-md";
-
-function shuffle<T>(arr: T[]): T[] {
-  const out = [...arr];
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [out[i], out[j]] = [out[j], out[i]];
-  }
-  return out;
-}
 
 export function CoordinatorContent() {
   const [cases, setCases] = useState<CaseRow[]>([]);
@@ -73,7 +72,8 @@ export function CoordinatorContent() {
   >({});
   const searchParams = useSearchParams();
   const view = (searchParams?.get("view") as "desk" | "analytics" | "explorer") || "desk";
-  const [timePeriod, setTimePeriod] = useState("today");
+  const [timePeriod, setTimePeriod] = useState<Period>("this_month");
+  const [loadedAt, setLoadedAt] = useState(() => new Date());
   const [explorerPathologist, setExplorerPathologist] = useState("");
   const [explorerStatus, setExplorerStatus] = useState("");
   const [explorerIntakeDate, setExplorerIntakeDate] = useState("");
@@ -106,7 +106,7 @@ export function CoordinatorContent() {
     setLoading(true);
     const { data, error } = await supabase
       .from("cases")
-      .select("id, patient_name, status, specimen_type, assigned_pathologist, dob, created_at")
+      .select("id, patient_name, status, specimen_type, assigned_pathologist, dob, created_at, is_urgent")
       .order("created_at", { ascending: false });
 
     if (error) {
@@ -115,6 +115,7 @@ export function CoordinatorContent() {
     } else {
       setCases((data ?? []) as CaseRow[]);
     }
+    setLoadedAt(new Date());
     setLoading(false);
   };
 
@@ -135,20 +136,14 @@ export function CoordinatorContent() {
     [cases]
   );
   const readyForDiagnosis = useMemo(
-    () =>
-      cases.filter(
-        (c) =>
-          c.status === "processing" || c.status === "diagnosis_pending"
-      ),
+    () => cases.filter((c) => c.status === "diagnosis_pending"),
     [cases]
   );
 
   const unassignedCases = useMemo(
     () =>
       cases.filter(
-        (c) =>
-          (c.status === "diagnosis_pending" || c.status === "processing") &&
-          !c.assigned_pathologist
+        (c) => c.status === "diagnosis_pending" && !c.assigned_pathologist
       ),
     [cases]
   );
@@ -163,109 +158,52 @@ export function CoordinatorContent() {
     [cases]
   );
 
-  const processedCasesCount = useMemo(
-    () => cases.filter((c) => c.status === "reported" || c.status === "archived" || c.status === "finalized").length,
-    [cases]
+  const pathologistWorkload = useMemo(
+    () => openLoadByPathologist(cases, pathologists.map((p) => p.name)),
+    [cases, pathologists]
   );
 
-  const pathologistWorkload = useMemo(() => {
-    const activeStatuses = [
-      "registered",
-      "macro_done",
-      "processing",
-      "diagnosis_pending",
-    ];
-    return pathologists.map((p) => ({
-      ...p,
-      count: cases.filter(
-        (c) =>
-          c.assigned_pathologist === p.name &&
-          activeStatuses.includes(c.status)
-      ).length,
-    }));
-  }, [cases, pathologists]);
+  const liveBottleneck = useMemo(() => findBottleneck(cases), [cases]);
 
-  const maxPathologistLoad = useMemo(
-    () => Math.max(...pathologistWorkload.map((p) => p.count), 1),
-    [pathologistWorkload]
+  const periodCases = useMemo(
+    () => cases.filter((c) => isInPeriod(c, timePeriod, loadedAt)),
+    [cases, timePeriod, loadedAt]
   );
 
-  // Bottleneck: real queue counts from cases
-  const bottleneck = useMemo(() => {
-    const macroQueue = cases.filter((c) => c.status === "registered").length;
-    const labQueue = cases.filter(
-      (c) => c.status === "macro_done" || c.status === "processing"
-    ).length;
-    const pathologistQueue = cases.filter(
-      (c) => c.status === "diagnosis_pending"
-    ).length;
-    const queues = [
-      { name: "Macro Station", count: macroQueue },
-      { name: "Histology Lab", count: labQueue },
-      { name: "Pathologists", count: pathologistQueue },
-    ];
-    const max = queues.reduce((a, b) => (a.count >= b.count ? a : b));
-    return max;
-  }, [cases]);
-
-  // Time-period multipliers for analytics (fake historical data)
   const analyticsKpis = useMemo(() => {
-    const baseLeadTime = 4.2;
-    const baseProcessed = processedCasesCount || 0;
-    const baseBottleneck = bottleneck;
-
-    if (timePeriod === "today") {
-      return {
-        leadTime: baseLeadTime,
-        leadTimeDelta: "-12% vs last month",
-        processed: baseProcessed,
-        bottleneckName: baseBottleneck.name,
-        bottleneckCount: baseBottleneck.count,
-        workloadMultiplier: 1,
-      };
-    }
-    if (timePeriod === "this_week") {
-      return {
-        leadTime: 4.5,
-        leadTimeDelta: "-8% vs last week",
-        processed: Math.round(baseProcessed * 5) || 48,
-        bottleneckName: baseBottleneck.name,
-        bottleneckCount: baseBottleneck.count * 3,
-        workloadMultiplier: 3,
-      };
-    }
-    if (timePeriod === "this_month") {
-      return {
-        leadTime: 5.1,
-        leadTimeDelta: "+2% vs last month",
-        processed: Math.round(baseProcessed * 15) || 142,
-        bottleneckName: baseBottleneck.name,
-        bottleneckCount: baseBottleneck.count * 8,
-        workloadMultiplier: 8,
-      };
-    }
-    // last_month
+    const open = periodCases.filter(isOpen);
+    const ages = open
+      .map((c) => daysSinceIntake(c, loadedAt))
+      .filter((d): d is number => d !== null);
     return {
-      leadTime: 5.8,
-      leadTimeDelta: "-5% vs prior month",
-      processed: Math.round(baseProcessed * 12) || 118,
-      bottleneckName: baseBottleneck.name,
-      bottleneckCount: baseBottleneck.count * 6,
-      workloadMultiplier: 6,
+      averageAge: averageAgeOfOpenCases(periodCases, loadedAt),
+      oldestAge: ages.length ? Math.max(...ages) : null,
+      received: periodCases.length,
+      signed: periodCases.length - open.length,
     };
-  }, [timePeriod, processedCasesCount, bottleneck]);
+  }, [periodCases, loadedAt]);
 
-  const analyticsPathologistWorkload = useMemo(() => {
-    const mult = analyticsKpis.workloadMultiplier;
-    return pathologistWorkload.map((p) => ({
-      ...p,
-      count: p.count * mult,
-    }));
-  }, [pathologistWorkload, analyticsKpis.workloadMultiplier]);
+  const analyticsPathologistWorkload = useMemo(
+    () =>
+      pathologists.map((p) => {
+        const assigned = periodCases.filter((c) => c.assigned_pathologist === p.name);
+        return {
+          name: p.name,
+          count: assigned.length,
+          open: assigned.filter(isOpen).length,
+        };
+      }),
+    [periodCases, pathologists]
+  );
 
   const analyticsMaxLoad = useMemo(
     () => Math.max(...analyticsPathologistWorkload.map((p) => p.count), 1),
     [analyticsPathologistWorkload]
+  );
+
+  const insights = useMemo(
+    () => buildInsights(cases, pathologists.map((p) => p.name), loadedAt),
+    [cases, pathologists, loadedAt]
   );
 
   const explorerCases = useMemo(() => {
@@ -274,31 +212,34 @@ export function CoordinatorContent() {
       filtered = filtered.filter((c) => c.assigned_pathologist === explorerPathologist);
     }
     if (explorerStatus) {
-      filtered = filtered.filter((c) => c.status === explorerStatus);
+      filtered = filtered.filter((c) => normalizeStatus(c.status) === explorerStatus);
+    }
+    if (explorerIntakeDate) {
+      const period: Period =
+        explorerIntakeDate === "today" ? "today" : explorerIntakeDate === "week" ? "this_week" : "this_month";
+      filtered = filtered.filter((c) => isInPeriod(c, period, loadedAt));
     }
     return filtered;
-  }, [cases, explorerPathologist, explorerStatus]);
+  }, [cases, explorerPathologist, explorerStatus, explorerIntakeDate, loadedAt]);
 
   const handleAutoDistribute = useCallback(async () => {
-    if (unassignedCases.length === 0 || pathologists.length === 0) return;
+    const activePathologists = pathologists.filter((p) => p.is_active);
+    if (unassignedCases.length === 0 || activePathologists.length === 0) return;
 
     setDistributing(true);
-    const shuffled = shuffle(unassignedCases);
-    const activePathologists = pathologists.filter((p) => p.is_active);
-    if (activePathologists.length === 0) {
-      setDistributing(false);
-      return;
-    }
+    const plan = planDistribution(
+      unassignedCases,
+      openLoadByPathologist(cases, activePathologists.map((p) => p.name))
+    );
 
-    const updates = shuffled.map((c, i) => {
-      const pathologist = activePathologists[i % activePathologists.length];
-      return supabase
-        .from("cases")
-        .update({ assigned_pathologist: pathologist.name })
-        .eq("id", c.id);
-    });
-
-    const results = await Promise.all(updates);
+    const results = await Promise.all(
+      [...plan].map(([caseId, name]) =>
+        supabase
+          .from("cases")
+          .update({ assigned_pathologist: name })
+          .eq("id", caseId)
+      )
+    );
     const hasError = results.some((r) => r.error);
     if (hasError) {
       console.error("Auto-distribute error:", results.find((r) => r.error));
@@ -308,18 +249,15 @@ export function CoordinatorContent() {
 
     setCases((prev) =>
       prev.map((c) => {
-        const idx = shuffled.findIndex((u) => u.id === c.id);
-        if (idx < 0) return c;
-        const pathologist =
-          activePathologists[idx % activePathologists.length];
-        return { ...c, assigned_pathologist: pathologist.name };
+        const name = plan.get(c.id);
+        return name ? { ...c, assigned_pathologist: name } : c;
       })
     );
     setSelectedPathologist({});
-    setToast("Workload successfully distributed!");
+    setToast("Cases assigned to the least loaded pathologists, urgent first.");
     setTimeout(() => setToast(null), 3000);
     setDistributing(false);
-  }, [unassignedCases, pathologists]);
+  }, [unassignedCases, pathologists, cases]);
 
   const handleAssign = async (caseId: string) => {
     const pathologist = selectedPathologist[caseId];
@@ -400,7 +338,7 @@ export function CoordinatorContent() {
             </h1>
             <p className="text-sm text-zinc-500">
               {view === "desk" && "Case flow and pathologist assignment"}
-              {view === "analytics" && "Analytics, KPIs and AI Insights"}
+              {view === "analytics" && "Analytics, KPIs and operations insights"}
               {view === "explorer" && "Global case search and filtering"}
             </p>
           </div>
@@ -577,6 +515,11 @@ export function CoordinatorContent() {
                             <span>{c.specimen_type ?? "—"}</span>
                             <span>•</span>
                             <span>DOB: {formatDob(c.dob)}</span>
+                            {c.status === "processing" && (
+                              <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-xs font-medium text-amber-300">
+                                {CASE_STATUS_LABELS.processing}
+                              </span>
+                            )}
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
@@ -704,7 +647,7 @@ export function CoordinatorContent() {
                 <span className="text-sm text-zinc-500">Time Period:</span>
                 <select
                   value={timePeriod}
-                  onChange={(e) => setTimePeriod(e.target.value)}
+                  onChange={(e) => setTimePeriod(e.target.value as Period)}
                   className="rounded-lg border border-zinc-600 bg-zinc-800/80 px-4 py-2 text-sm text-zinc-200 focus:border-zinc-500 focus:outline-none focus:ring-1 focus:ring-zinc-500"
                 >
                   <option value="today">Today</option>
@@ -718,24 +661,36 @@ export function CoordinatorContent() {
               <section className="grid grid-cols-1 gap-6 sm:grid-cols-3">
                 <div className={cn(statCardBase, "flex flex-col gap-2 border-emerald-500/20 bg-emerald-500/5")}>
                   <span className="text-xs font-medium uppercase tracking-wider text-emerald-400">
-                    Average Lead Time
+                    Average Age of Open Cases
                   </span>
-                  <span className="text-4xl font-bold text-emerald-300">{analyticsKpis.leadTime} Days</span>
-                  <span className="text-xs text-emerald-400/80">{analyticsKpis.leadTimeDelta}</span>
+                  <span className="text-4xl font-bold text-emerald-300">
+                    {analyticsKpis.averageAge === null ? "—" : `${analyticsKpis.averageAge} Days`}
+                  </span>
+                  <span className="text-xs text-emerald-400/80">
+                    {analyticsKpis.oldestAge === null
+                      ? "No open cases received in this period"
+                      : `Oldest open case: ${analyticsKpis.oldestAge} days`}
+                  </span>
                 </div>
                 <div className={cn(statCardBase, "flex flex-col gap-2 border-blue-500/20 bg-blue-500/5")}>
                   <span className="text-xs font-medium uppercase tracking-wider text-blue-400">
-                    Processed Cases
+                    Signed Cases
                   </span>
-                  <span className="text-4xl font-bold text-blue-300">{analyticsKpis.processed}</span>
-                  <span className="text-xs text-zinc-500">Finalized / Reported</span>
+                  <span className="text-4xl font-bold text-blue-300">{analyticsKpis.signed}</span>
+                  <span className="text-xs text-zinc-500">
+                    Out of {analyticsKpis.received} received in this period
+                  </span>
                 </div>
                 <div className={cn(statCardBase, "flex flex-col gap-2 border-red-500/20 bg-red-500/5")}>
                   <span className="text-xs font-medium uppercase tracking-wider text-red-400">
                     Current Bottleneck
                   </span>
-                  <span className="text-2xl font-bold text-red-300">{analyticsKpis.bottleneckName}</span>
-                  <span className="text-xs text-red-400/80">{analyticsKpis.bottleneckCount} cases waiting</span>
+                  <span className="text-2xl font-bold text-red-300">
+                    {liveBottleneck.count > 0 ? liveBottleneck.name : "None"}
+                  </span>
+                  <span className="text-xs text-red-400/80">
+                    {liveBottleneck.count} cases waiting now
+                  </span>
                 </div>
               </section>
 
@@ -746,11 +701,13 @@ export function CoordinatorContent() {
                     Pathologist Workload
                   </h2>
                   <div className="space-y-3">
-                    {analyticsPathologistWorkload.map(({ name, count }) => (
+                    {analyticsPathologistWorkload.map(({ name, count, open }) => (
                       <div key={name} className="rounded-xl border border-zinc-700/60 bg-zinc-900/30 p-4">
                         <div className="mb-2 flex items-center justify-between text-sm">
                           <span className="font-medium text-zinc-200">{name}</span>
-                          <span className="text-zinc-400">{count} cases</span>
+                          <span className="text-zinc-400">
+                            {count} cases, {open} open
+                          </span>
                         </div>
                         <div className="h-2 overflow-hidden rounded-full bg-zinc-800">
                           <div
@@ -766,27 +723,41 @@ export function CoordinatorContent() {
                 <div className="rounded-2xl border border-violet-500/20 bg-violet-500/5 p-6 shadow-[0_0_24px_rgba(139,92,246,0.15)] backdrop-blur-md">
                   <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-violet-300">
                     <Lightbulb className="size-4" />
-                    AI Operations Insights
+                    Operations Insights
                   </h2>
+                  <p className="mb-4 -mt-2 text-xs text-zinc-500">Computed from the live queues</p>
                   <div className="space-y-3">
-                    <div className="flex gap-2 rounded-lg border border-amber-500/20 bg-amber-500/10 px-4 py-3">
-                      <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-400" />
-                      <p className="text-sm text-amber-200">
-                        Dr. Bianchi&apos;s queue is exceeding SLA by 15%
-                      </p>
-                    </div>
-                    <div className="flex gap-2 rounded-lg border border-blue-500/20 bg-blue-500/10 px-4 py-3">
-                      <Lightbulb className="mt-0.5 size-4 shrink-0 text-blue-400" />
-                      <p className="text-sm text-blue-200">
-                        Histology Lab operating at 92% capacity
-                      </p>
-                    </div>
-                    <div className="flex gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-4 py-3">
-                      <Lightbulb className="mt-0.5 size-4 shrink-0 text-emerald-400" />
-                      <p className="text-sm text-emerald-200">
-                        Consider redistributing 3 cases from Dr. Rossi
-                      </p>
-                    </div>
+                    {insights.map((insight) => (
+                      <div
+                        key={insight.text}
+                        className={cn(
+                          "flex gap-2 rounded-lg border px-4 py-3",
+                          insight.tone === "warning" && "border-amber-500/20 bg-amber-500/10",
+                          insight.tone === "info" && "border-blue-500/20 bg-blue-500/10",
+                          insight.tone === "ok" && "border-emerald-500/20 bg-emerald-500/10"
+                        )}
+                      >
+                        {insight.tone === "warning" && (
+                          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-400" />
+                        )}
+                        {insight.tone === "info" && (
+                          <Lightbulb className="mt-0.5 size-4 shrink-0 text-blue-400" />
+                        )}
+                        {insight.tone === "ok" && (
+                          <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-400" />
+                        )}
+                        <p
+                          className={cn(
+                            "text-sm",
+                            insight.tone === "warning" && "text-amber-200",
+                            insight.tone === "info" && "text-blue-200",
+                            insight.tone === "ok" && "text-emerald-200"
+                          )}
+                        >
+                          {insight.text}
+                        </p>
+                      </div>
+                    ))}
                   </div>
                 </div>
               </div>
@@ -815,12 +786,9 @@ export function CoordinatorContent() {
                   className="rounded-lg border border-zinc-600 bg-zinc-800/80 px-4 py-2 text-sm text-zinc-200 focus:border-zinc-500 focus:outline-none focus:ring-1 focus:ring-zinc-500"
                 >
                   <option value="">All Statuses</option>
-                  <option value="registered">Registered</option>
-                  <option value="macro_done">Macro Done</option>
-                  <option value="processing">Processing</option>
-                  <option value="diagnosis_pending">Diagnosis Pending</option>
-                  <option value="reported">Reported</option>
-                  <option value="archived">Archived</option>
+                  {CASE_STATUSES.map((s) => (
+                    <option key={s} value={s}>{CASE_STATUS_LABELS[s]}</option>
+                  ))}
                 </select>
                 <select
                   value={explorerIntakeDate}
@@ -844,32 +812,35 @@ export function CoordinatorContent() {
                         <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-zinc-400">Patient Name</th>
                         <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-zinc-400">Current Status</th>
                         <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-zinc-400">Assigned Pathologist</th>
-                        <th className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-zinc-400">Lead Time</th>
+                        <th className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-zinc-400">Since Intake</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {explorerCases.map((c) => (
-                        <tr key={c.id} className="border-b border-zinc-700/60 transition-colors hover:bg-zinc-800/30">
-                          <td className="px-6 py-4 font-mono text-sm text-zinc-300">{c.id}</td>
-                          <td className="px-6 py-4 font-medium text-zinc-100">{c.patient_name}</td>
-                          <td className="px-6 py-4">
-                            <span className={cn(
-                              "inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium",
-                              c.status === "registered" && "bg-amber-500/20 text-amber-300",
-                              c.status === "macro_done" && "bg-blue-500/20 text-blue-300",
-                              (c.status === "processing" || c.status === "diagnosis_pending") && "bg-violet-500/20 text-violet-300",
-                              (c.status === "reported" || c.status === "archived") && "bg-emerald-500/20 text-emerald-300",
-                              !["registered","macro_done","processing","diagnosis_pending","reported","archived"].includes(c.status) && "bg-zinc-500/20 text-zinc-400"
-                            )}>
-                              {c.status.replace(/_/g, " ")}
-                            </span>
-                          </td>
-                          <td className="px-6 py-4 text-sm text-zinc-400">{c.assigned_pathologist ?? "—"}</td>
-                          <td className="px-6 py-4 text-right font-mono text-sm text-zinc-400">
-                            {(c.id.split("").reduce((n, ch) => n + ch.charCodeAt(0), 0) % 10) + 1} days
-                          </td>
-                        </tr>
-                      ))}
+                      {explorerCases.map((c) => {
+                        const status = normalizeStatus(c.status);
+                        const days = daysSinceIntake(c, loadedAt);
+                        return (
+                          <tr key={c.id} className="border-b border-zinc-700/60 transition-colors hover:bg-zinc-800/30">
+                            <td className="px-6 py-4 font-mono text-sm text-zinc-300">{c.id}</td>
+                            <td className="px-6 py-4 font-medium text-zinc-100">{c.patient_name}</td>
+                            <td className="px-6 py-4">
+                              <span className={cn(
+                                "inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium",
+                                status === "registered" && "bg-amber-500/20 text-amber-300",
+                                status === "macro_done" && "bg-blue-500/20 text-blue-300",
+                                (status === "processing" || status === "diagnosis_pending") && "bg-violet-500/20 text-violet-300",
+                                status === "reported" && "bg-emerald-500/20 text-emerald-300"
+                              )}>
+                                {CASE_STATUS_LABELS[status]}
+                              </span>
+                            </td>
+                            <td className="px-6 py-4 text-sm text-zinc-400">{c.assigned_pathologist ?? "—"}</td>
+                            <td className="px-6 py-4 text-right font-mono text-sm text-zinc-400">
+                              {days === null ? "—" : `${days} days`}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
