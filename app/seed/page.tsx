@@ -6,62 +6,21 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Inter } from "next/font/google";
 import { Database, Loader2 } from "lucide-react";
+import { DEMO_CASES } from "@/lib/demo-dataset";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
-const FIRST_NAMES = [
-  "Mario",
-  "Luigi",
-  "Anna",
-  "Maria",
-  "Giuseppe",
-  "Rosa",
-  "Elena",
-  "Paolo",
-  "Francesca",
-  "Johanna",
-  "Giovanni",
-  "Andrea",
-];
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-const LAST_NAMES = [
-  "Rossi",
-  "Bianchi",
-  "Verdi",
-  "Colombo",
-  "Ferrari",
-  "Russo",
-  "Romano",
-  "Gallo",
-  "Costa",
-  "Fontana",
-];
-
-const STATUSES = [
-  "registered",
-  "macro_done",
-  "processing",
-  "diagnosis_pending",
-  "reported",
-  "archived",
-] as const;
-
-const SPECIMEN_TYPES = [
-  "Skin Biopsy",
-  "Gastric Biopsy",
-  "Resection",
-  "Lymph Node",
-];
-
-function pick<T>(arr: T[]): T {
-  return arr[Math.floor(Math.random() * arr.length)]!;
-}
-
-function randomDob(): string {
-  const year = 1940 + Math.floor(Math.random() * 80);
-  const month = String(1 + Math.floor(Math.random() * 12)).padStart(2, "0");
-  const day = String(1 + Math.floor(Math.random() * 28)).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+async function activePathologistNames(): Promise<string[]> {
+  const { data } = await supabase
+    .from("pathologists")
+    .select("name")
+    .eq("is_active", true)
+    .order("name");
+  if (data?.length) return (data as { name: string }[]).map((p) => p.name);
+  const fallback = await supabase.from("doctors").select("name").order("name");
+  return (fallback.data as { name: string }[] | null)?.map((d) => d.name) ?? [];
 }
 
 export default function SeedPage() {
@@ -78,101 +37,115 @@ export default function SeedPage() {
 
     try {
       setProgress("Fetching pathologists...");
-      const { data: pathologists } = await supabase
-        .from("pathologists")
-        .select("name")
-        .eq("is_active", true);
-
-      const fallback = await supabase.from("doctors").select("name");
-      const doctors = (pathologists ?? []).length > 0
-        ? (pathologists as { name: string }[]).map((p) => p.name)
-        : (fallback.data as { name: string }[] | null)?.map((d) => d.name) ?? [];
-
+      const names = await activePathologistNames();
+      const now = Date.now();
       const pdf = pdfUrl.trim() || null;
-      let inserted = 0;
+      const ids = DEMO_CASES.map((c) => c.id);
 
-      for (let i = 1; i <= 100; i++) {
-        const caseId = `SEED-2026-${String(i).padStart(4, "0")}`;
-        setProgress(`Creating case ${i}/100: ${caseId}`);
+      setProgress(`Writing ${DEMO_CASES.length} cases...`);
+      const { error: caseErr } = await supabase.from("cases").upsert(
+        DEMO_CASES.map((c) => {
+          const receivedAt = new Date(now - c.daysAgo * DAY_MS - 2 * 60 * 60 * 1000);
+          return {
+            id: c.id,
+            patient_name: c.patientName,
+            dob: c.dob,
+            status: c.status,
+            billing_status: c.billingStatus,
+            specimen_type: c.specimenType,
+            specimen_count: c.specimens.length,
+            origin_department: c.department,
+            is_urgent: c.urgent,
+            priority: c.urgent ? "urgent" : "routine",
+            assigned_pathologist:
+              c.pathologist !== null && names.length > 0
+                ? names[c.pathologist % names.length]
+                : null,
+            clinical_info: c.clinicalInfo,
+            macroscopic_description: c.macro ?? null,
+            immuno_text: c.immuno ?? null,
+            molecular_text: null,
+            diagnosis_text: c.diagnosis ?? null,
+            request_url: pdf,
+            created_at: receivedAt.toISOString(),
+            date_received: receivedAt.toISOString().slice(0, 10),
+          };
+        }),
+        { onConflict: "id" }
+      );
+      if (caseErr) throw new Error(`Cases: ${caseErr.message}`);
 
-        const status = pick([...STATUSES]);
-        const patientName = `${pick(FIRST_NAMES)} ${pick(LAST_NAMES)}`;
-        const dob = randomDob();
-        const specimenType = pick(SPECIMEN_TYPES);
-        const assignedPathologist =
-          (status === "diagnosis_pending" || status === "reported") &&
-          doctors.length > 0
-            ? pick(doctors)
-            : null;
+      setProgress("Writing specimens...");
+      const { data: existing, error: specReadErr } = await supabase
+        .from("specimens")
+        .select("id, case_id, label")
+        .in("case_id", ids);
+      if (specReadErr) throw new Error(`Specimens: ${specReadErr.message}`);
 
-        const { error: caseErr } = await supabase.from("cases").insert({
-          id: caseId,
-          patient_name: patientName,
-          status,
-          dob,
-          specimen_type: specimenType,
-          request_url: pdf,
-        });
-
-        if (caseErr) {
-          setError(`Case ${caseId}: ${caseErr.message}`);
-          setLoading(false);
-          return;
-        }
-
-        const { data: specimenRows, error: specErr } = await supabase
+      const specimenIds = new Map<string, string>();
+      for (const s of (existing ?? []) as { id: string; case_id: string; label: string }[]) {
+        specimenIds.set(`${s.case_id}:${s.label}`, s.id);
+      }
+      const missing = DEMO_CASES.flatMap((c) =>
+        c.specimens
+          .filter((s) => !specimenIds.has(`${c.id}:${s.label}`))
+          .map((s) => ({ case_id: c.id, label: s.label, description: s.description }))
+      );
+      if (missing.length > 0) {
+        const { data: created, error: specErr } = await supabase
           .from("specimens")
-          .insert({ case_id: caseId, label: "A" })
-          .select("id")
-          .limit(1);
-
-        if (specErr || !specimenRows?.[0]) {
-          setError(`Specimen for ${caseId}: ${specErr?.message ?? "failed"}`);
-          setLoading(false);
-          return;
+          .insert(missing)
+          .select("id, case_id, label");
+        if (specErr) throw new Error(`Specimens: ${specErr.message}`);
+        for (const s of (created ?? []) as { id: string; case_id: string; label: string }[]) {
+          specimenIds.set(`${s.case_id}:${s.label}`, s.id);
         }
-
-        const specimenId = specimenRows[0].id as string;
-
-        const { data: blockRows, error: blockErr } = await supabase
-          .from("blocks")
-          .insert({
-            specimen_id: specimenId,
-            label: "A1",
-            status: "pending",
-          })
-          .select("id")
-          .limit(1);
-
-        if (blockErr || !blockRows?.[0]) {
-          setError(`Block for ${caseId}: ${blockErr?.message ?? "failed"}`);
-          setLoading(false);
-          return;
-        }
-
-        const blockId = blockRows[0].id as string;
-        const slideStatus =
-          status === "diagnosis_pending" || status === "reported"
-            ? "ready"
-            : "pending";
-
-        const { error: slideErr } = await supabase.from("slides").insert({
-          block_id: blockId,
-          stain_type: "HE",
-          label: "A1-HE",
-          status: slideStatus,
-        });
-
-        if (slideErr) {
-          setError(`Slide for ${caseId}: ${slideErr.message}`);
-          setLoading(false);
-          return;
-        }
-
-        inserted++;
       }
 
-      setProgress("Done!");
+      setProgress("Rebuilding blocks and slides...");
+      const allSpecimenIds = [...specimenIds.values()];
+      const { error: delErr } = await supabase
+        .from("blocks")
+        .delete()
+        .in("specimen_id", allSpecimenIds);
+      if (delErr) throw new Error(`Blocks reset: ${delErr.message}`);
+
+      const blockPayload = DEMO_CASES.flatMap((c) =>
+        c.specimens.flatMap((s) =>
+          s.blocks.map((b) => ({
+            specimen_id: specimenIds.get(`${c.id}:${s.label}`)!,
+            label: b.label,
+            status: "pending",
+          }))
+        )
+      );
+      const { data: blocks, error: blockErr } = await supabase
+        .from("blocks")
+        .insert(blockPayload)
+        .select("id, specimen_id, label");
+      if (blockErr) throw new Error(`Blocks: ${blockErr.message}`);
+
+      const blockIds = new Map<string, string>();
+      for (const b of (blocks ?? []) as { id: string; specimen_id: string; label: string }[]) {
+        blockIds.set(`${b.specimen_id}:${b.label}`, b.id);
+      }
+      const slidePayload = DEMO_CASES.flatMap((c) =>
+        c.specimens.flatMap((s) => {
+          const specimenId = specimenIds.get(`${c.id}:${s.label}`)!;
+          return s.blocks.flatMap((b) =>
+            b.slides.map((sl) => ({
+              block_id: blockIds.get(`${specimenId}:${b.label}`)!,
+              stain_type: sl.stain,
+              label: `${b.label}-${sl.suffix}`,
+              status: sl.status,
+            }))
+          );
+        })
+      );
+      const { error: slideErr } = await supabase.from("slides").insert(slidePayload);
+      if (slideErr) throw new Error(`Slides: ${slideErr.message}`);
+
+      setProgress("Done.");
       setSuccess(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -193,11 +166,12 @@ export default function SeedPage() {
         <div className="flex items-center gap-2">
           <Database className="size-6 text-zinc-400" />
           <h1 className="text-xl font-bold text-zinc-100">
-            Database Seed
+            Demo Data
           </h1>
         </div>
         <p className="text-sm text-zinc-500">
-          Generate 100 mock cases with specimens, blocks, and slides.
+          Writes {DEMO_CASES.length} synthetic cases covering every step of the workflow.
+          Running it again resets those cases to their starting state. Other cases are not touched.
         </p>
 
         <div className="space-y-2">
@@ -205,7 +179,7 @@ export default function SeedPage() {
             htmlFor="pdf-url"
             className="block text-sm font-medium text-zinc-400"
           >
-            Mock PDF URL (Optional)
+            Request form PDF URL (optional)
           </label>
           <input
             id="pdf-url"
@@ -225,10 +199,10 @@ export default function SeedPage() {
           {loading ? (
             <>
               <Loader2 className="mr-2 size-5 animate-spin" />
-              Generating...
+              Writing...
             </>
           ) : (
-            "Generate 100 Mock Cases"
+            "Load or reset demo cases"
           )}
         </Button>
 
@@ -244,7 +218,7 @@ export default function SeedPage() {
 
         {success && (
           <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-4 text-sm text-emerald-400">
-            100 cases created successfully.
+            {DEMO_CASES.length} demo cases are ready.
           </div>
         )}
       </div>

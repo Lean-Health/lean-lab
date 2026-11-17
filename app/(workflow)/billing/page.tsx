@@ -1,20 +1,24 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { Receipt, Sparkles, FileDown } from "lucide-react";
+import { Receipt, FileText, FileDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
-
-type CaseStatus = "reported" | "archived" | "billed";
+import type { BillingStatus } from "@/core/domain/case-lifecycle";
+import {
+  buildInvoiceLines,
+  invoiceTotal,
+  type BillableSpecimen,
+  type InvoiceLine,
+} from "@/lib/billing";
 
 interface CaseRow {
   id: string;
   patient_name: string;
-  status: CaseStatus;
+  billing_status: BillingStatus;
   dob?: string | null;
   created_at: string;
-  immuno_text?: string | null;
-  molecular_text?: string | null;
+  specimens?: BillableSpecimen[] | null;
 }
 
 function formatDate(iso: string): string {
@@ -46,24 +50,25 @@ function formatDob(dob: string | null | undefined): string {
   }
 }
 
-const LINE_ITEM_BASE = 150;
-const LINE_ITEM_IHC = 85;
+function formatEuro(amount: number): string {
+  return `€${amount.toFixed(2)}`;
+}
 
 export default function BillingPage() {
   const [cases, setCases] = useState<CaseRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedCase, setSelectedCase] = useState<CaseRow | null>(null);
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [invoiceGenerated, setInvoiceGenerated] = useState(false);
-  const [includeIHC, setIncludeIHC] = useState(false);
+  const [invoiceLines, setInvoiceLines] = useState<InvoiceLine[] | null>(null);
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
 
   const loadCases = useCallback(async () => {
     setLoading(true);
     const { data, error } = await supabase
       .from("cases")
-      .select("id, patient_name, status, dob, created_at, immuno_text, molecular_text")
-      .in("status", ["reported", "archived", "billed"])
+      .select(
+        "id, patient_name, billing_status, dob, created_at, specimens(label, description, blocks(slides(stain_type)))"
+      )
+      .eq("status", "reported")
       .order("created_at", { ascending: false });
 
     if (error) {
@@ -79,47 +84,33 @@ export default function BillingPage() {
     loadCases();
   }, [loadCases]);
 
-  const handleGenerateInvoice = async () => {
+  const handlePrepareInvoice = () => {
     if (!selectedCase) return;
-    setIsGenerating(true);
-    setInvoiceGenerated(false);
-
-    await new Promise((r) => setTimeout(r, 1500));
-
-    const hasIHC = !!(
-      (selectedCase.immuno_text ?? "").trim() ||
-      (selectedCase.molecular_text ?? "").trim()
-    );
-    setIncludeIHC(hasIHC || Math.random() > 0.5);
-
-    setIsGenerating(false);
-    setInvoiceGenerated(true);
+    setInvoiceLines(buildInvoiceLines(selectedCase.specimens ?? []));
   };
 
   const handleDownloadPDF = async () => {
     if (!selectedCase) return;
 
-    const { error } = await supabase
-      .from("cases")
-      .update({ status: "archived" })
-      .eq("id", selectedCase.id);
+    if (selectedCase.billing_status !== "billed") {
+      const { error } = await supabase
+        .from("cases")
+        .update({ billing_status: "billed" })
+        .eq("id", selectedCase.id);
 
-    if (error) {
-      setToast({ message: error.message ?? "Failed to mark as billed", type: "error" });
-      setTimeout(() => setToast(null), 3000);
-      return;
+      if (error) {
+        setToast({ message: error.message ?? "Failed to mark as billed", type: "error" });
+        setTimeout(() => setToast(null), 3000);
+        return;
+      }
     }
 
     window.print();
     setToast({ message: "Case marked as billed. Printing...", type: "success" });
     setTimeout(() => setToast(null), 2000);
     loadCases();
-    setSelectedCase((prev) => (prev ? { ...prev, status: "archived" } : null));
+    setSelectedCase((prev) => (prev ? { ...prev, billing_status: "billed" } : null));
   };
-
-  const totalAmount =
-    LINE_ITEM_BASE +
-    (includeIHC ? LINE_ITEM_IHC : 0);
 
   return (
     <div className="flex min-h-screen flex-col bg-zinc-950 print:bg-white">
@@ -130,7 +121,7 @@ export default function BillingPage() {
             Billing
           </h1>
           <p className="text-sm text-zinc-500">
-            AI Invoice Generation & Billing
+            Invoices built from the specimens and stains of each signed case
           </p>
         </div>
       </header>
@@ -141,14 +132,14 @@ export default function BillingPage() {
         <aside className="w-80 shrink-0 border-r border-zinc-800/80 bg-zinc-900/30 overflow-auto print:hidden">
           <div className="p-4 space-y-2">
             <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-500 mb-4">
-              Billable Cases
+              Signed Cases
             </h2>
             {loading ? (
               <div className="flex justify-center py-12">
                 <div className="h-6 w-6 animate-spin rounded-full border-2 border-zinc-600 border-t-amber-500" />
               </div>
             ) : cases.length === 0 ? (
-              <p className="text-sm text-zinc-500 py-8">No billable cases.</p>
+              <p className="text-sm text-zinc-500 py-8">No signed cases yet.</p>
             ) : (
               cases.map((c) => (
                 <button
@@ -156,7 +147,7 @@ export default function BillingPage() {
                   type="button"
                   onClick={() => {
                     setSelectedCase(c);
-                    setInvoiceGenerated(false);
+                    setInvoiceLines(null);
                   }}
                   className={cn(
                     "w-full text-left rounded-xl p-4 transition-all border",
@@ -174,12 +165,12 @@ export default function BillingPage() {
                   <span
                     className={cn(
                       "inline-block mt-2 rounded-full px-2.5 py-0.5 text-xs font-medium",
-                      c.status === "reported"
-                        ? "bg-amber-500/20 text-amber-300"
-                        : "bg-emerald-500/20 text-emerald-300"
+                      c.billing_status === "billed"
+                        ? "bg-emerald-500/20 text-emerald-300"
+                        : "bg-amber-500/20 text-amber-300"
                     )}
                   >
-                    {c.status === "reported" ? "Pending" : "Billed"}
+                    {c.billing_status === "billed" ? "Billed" : "To bill"}
                   </span>
                 </button>
               ))
@@ -194,33 +185,14 @@ export default function BillingPage() {
               <div className="text-center">
                 <Receipt className="mx-auto size-16 text-zinc-600" />
                 <p className="mt-4 text-lg font-medium text-zinc-400">
-                  Select a finalized case to generate billing.
+                  Select a signed case to prepare its invoice.
                 </p>
                 <p className="mt-1 text-sm text-zinc-500">
-                  Choose a case from the list to create an AI-generated invoice.
+                  Line items come from the specimens and stains recorded on the case.
                 </p>
               </div>
             </div>
-          ) : isGenerating ? (
-            <div className="flex flex-col items-center justify-center min-h-[400px] gap-6">
-              <div className="h-12 w-12 animate-pulse rounded-xl bg-amber-500/20" />
-              <div className="space-y-2 text-center">
-                <p className="text-lg font-medium text-zinc-200">
-                  AI is analyzing case complexity and stains...
-                </p>
-                <div className="flex gap-2 justify-center">
-                  <div className="h-2 w-2 rounded-full bg-amber-500/60 animate-bounce" style={{ animationDelay: "0ms" }} />
-                  <div className="h-2 w-2 rounded-full bg-amber-500/60 animate-bounce" style={{ animationDelay: "150ms" }} />
-                  <div className="h-2 w-2 rounded-full bg-amber-500/60 animate-bounce" style={{ animationDelay: "300ms" }} />
-                </div>
-              </div>
-              <div className="w-full max-w-md space-y-3">
-                <div className="h-4 rounded bg-zinc-800/80 animate-pulse" />
-                <div className="h-4 rounded bg-zinc-800/80 animate-pulse w-4/5" />
-                <div className="h-4 rounded bg-zinc-800/80 animate-pulse w-3/5" />
-              </div>
-            </div>
-          ) : invoiceGenerated ? (
+          ) : invoiceLines ? (
             <div className="flex flex-col items-center print:block">
               {/* Download PDF Button - hidden in print */}
               <div className="w-full max-w-2xl mb-6 print:hidden flex justify-end">
@@ -266,35 +238,38 @@ export default function BillingPage() {
                       <th className="text-left py-3 text-xs font-semibold uppercase tracking-wider text-zinc-600">
                         Description
                       </th>
+                      <th className="text-right py-3 text-xs font-semibold uppercase tracking-wider text-zinc-600 w-16">
+                        Qty
+                      </th>
+                      <th className="text-right py-3 text-xs font-semibold uppercase tracking-wider text-zinc-600 w-24">
+                        Unit
+                      </th>
                       <th className="text-right py-3 text-xs font-semibold uppercase tracking-wider text-zinc-600 w-24">
                         Amount
                       </th>
                     </tr>
                   </thead>
                   <tbody>
-                    <tr className="border-b border-zinc-200">
-                      <td className="py-4 text-zinc-800">
-                        Level IV Surgical Pathology, Gross & Microscopic
-                      </td>
-                      <td className="py-4 text-right font-mono">€150.00</td>
-                    </tr>
-                    {includeIHC && (
-                      <tr className="border-b border-zinc-200">
-                        <td className="py-4 text-zinc-800">
-                          Immunohistochemistry Stain (Antibody Panel)
-                        </td>
-                        <td className="py-4 text-right font-mono">€85.00</td>
+                    {invoiceLines.map((line) => (
+                      <tr key={line.description} className="border-b border-zinc-200">
+                        <td className="py-4 text-zinc-800">{line.description}</td>
+                        <td className="py-4 text-right font-mono">{line.quantity}</td>
+                        <td className="py-4 text-right font-mono">{formatEuro(line.unitPrice)}</td>
+                        <td className="py-4 text-right font-mono">{formatEuro(line.amount)}</td>
                       </tr>
-                    )}
+                    ))}
                   </tbody>
                 </table>
 
                 {/* Total */}
-                <div className="mt-8 pt-6 border-t-2 border-zinc-800 flex justify-end">
+                <div className="mt-8 pt-6 border-t-2 border-zinc-800 flex items-end justify-between">
+                  <p className="text-xs text-zinc-500">
+                    Demo price list. Not a real fee schedule.
+                  </p>
                   <div className="text-right">
                     <span className="text-sm font-medium text-zinc-600">Total</span>
                     <p className="text-2xl font-bold text-zinc-900 mt-1">
-                      €{totalAmount.toFixed(2)}
+                      {formatEuro(invoiceTotal(invoiceLines))}
                     </p>
                   </div>
                 </div>
@@ -303,16 +278,15 @@ export default function BillingPage() {
           ) : (
             <div className="flex flex-col items-center justify-center min-h-[400px]">
               <p className="text-zinc-400 mb-6">
-                Ready to generate invoice for {selectedCase.patient_name}
+                Ready to prepare the invoice for {selectedCase.patient_name}
               </p>
               <button
                 type="button"
-                onClick={handleGenerateInvoice}
-                disabled={isGenerating}
-                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 px-8 py-4 font-semibold text-white shadow-xl shadow-amber-500/30 transition-all hover:from-amber-400 hover:to-amber-500 hover:shadow-amber-500/40 disabled:opacity-50"
+                onClick={handlePrepareInvoice}
+                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 px-8 py-4 font-semibold text-white shadow-xl shadow-amber-500/30 transition-all hover:from-amber-400 hover:to-amber-500 hover:shadow-amber-500/40"
               >
-                <Sparkles className="size-5" />
-                Generate AI Invoice
+                <FileText className="size-5" />
+                Prepare invoice
               </button>
             </div>
           )}

@@ -83,6 +83,7 @@ export type Database = {
         Row: {
           assigned_pathologist: string | null;
           assigned_to: string | null;
+          billing_status: string;
           clinical_info: string | null;
           created_at: string;
           date_received: string | null;
@@ -107,6 +108,7 @@ export type Database = {
         Insert: {
           assigned_pathologist?: string | null;
           assigned_to?: string | null;
+          billing_status?: string;
           clinical_info?: string | null;
           created_at?: string;
           date_received?: string | null;
@@ -131,6 +133,7 @@ export type Database = {
         Update: {
           assigned_pathologist?: string | null;
           assigned_to?: string | null;
+          billing_status?: string;
           clinical_info?: string | null;
           created_at?: string;
           date_received?: string | null;
