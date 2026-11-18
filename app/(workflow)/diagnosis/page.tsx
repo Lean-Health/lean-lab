@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Inter } from "next/font/google";
 import { LogOut, ArrowRight, Clock, AlertCircle, AlertTriangle, Inbox, TestTube } from "lucide-react";
+import { isCaseUrgent } from "@/core/domain/demo-flow";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
@@ -138,7 +139,7 @@ export default function DiagnosisIndexPage() {
     if (currentName) loadCases();
   }, [currentName, loadCases]);
 
-  const isUrgent = (c: CaseRow) => Boolean(c.is_urgent) || c.id.endsWith("7");
+  const isUrgent = (c: CaseRow) => isCaseUrgent(c);
 
   const waitingForLab = cases.filter(
     (c) => c.status === "processing" && c.assigned_pathologist === currentName
@@ -261,7 +262,7 @@ export default function DiagnosisIndexPage() {
 
       {/* Main Content */}
       <main className="flex-1 overflow-auto px-8 py-10">
-        <div className="mx-auto max-w-4xl space-y-8">
+        <div className="w-full space-y-8">
           {/* KPI Cards */}
           <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className={cn(statCardBase, "flex flex-col gap-2 border-amber-500/20 bg-amber-500/5")}>

@@ -23,6 +23,8 @@ import { supabase } from "@/lib/supabase";
 import { DICTATION_LANG } from "@/lib/dictation";
 import { polishTextAction } from "@/app/actions/ai-polish";
 import { isAiEnabled } from "@/core/ai/provider";
+import { labRequestSlide, reportSigner } from "@/core/domain/demo-flow";
+import { buildReportDocument, type ReportDocument } from "@/core/domain/report-document";
 
 interface Slide {
   id: string;
@@ -89,9 +91,9 @@ interface CaseData {
 
 const DEBOUNCE_MS = 800;
 const MOCK_SLIDE_IMAGES = [
-  "https://placehold.co/80x80/f3f4f6/9ca3af?text=H&E",
-  "https://placehold.co/80x80/f3f4f6/9ca3af?text=PAS",
-  "https://placehold.co/80x80/f3f4f6/9ca3af?text=IHC",
+  "/demo-slides/he.svg",
+  "/demo-slides/pas.svg",
+  "/demo-slides/ihc.svg",
 ];
 
 function IconButton({
@@ -116,8 +118,8 @@ function IconButton({
       disabled={disabled}
       title={label}
       className={cn(
-        "flex size-10 items-center justify-center rounded-xl transition-all hover:bg-zinc-100",
-        active && "bg-red-50 text-red-600",
+        "flex size-10 items-center justify-center rounded-xl text-zinc-300 transition-all hover:bg-zinc-800 hover:text-white",
+        active && "bg-red-500/20 text-red-300",
         className
       )}
     >
@@ -217,6 +219,7 @@ export function DiagnosisClient({
         id: "mock-a1",
         stain_type: "H&E",
         image_url: null,
+        status: "ready",
         label: "A1 - H&E",
         thumbUrl: MOCK_SLIDE_IMAGES[0],
       },
@@ -224,17 +227,16 @@ export function DiagnosisClient({
         id: "mock-a2",
         stain_type: "PAS",
         image_url: null,
+        status: "ready",
         label: "A2 - PAS",
         thumbUrl: MOCK_SLIDE_IMAGES[1],
       },
     ];
   }, [allSlides, caseData.specimens]);
 
-  const SLIDE_VIEWER_URLS = [
-    "https://rqedvadgrkuxvpyrbeil.supabase.co/storage/v1/object/public/slides/fegato.jpg",
-    "https://rqedvadgrkuxvpyrbeil.supabase.co/storage/v1/object/public/slides/colon.jpg",
-    "https://rqedvadgrkuxvpyrbeil.supabase.co/storage/v1/object/public/slides/melanoma.jpg",
-  ];
+  const SLIDE_VIEWER_URLS = MOCK_SLIDE_IMAGES;
+  const selectedSlide =
+    slideStripItems.find((slide) => slide.id === selectedSlideId) ?? null;
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -294,7 +296,7 @@ export function DiagnosisClient({
 
     if (error) {
       console.error("❌ SUPABASE ERROR:", error);
-      const detailMsg = `ERRORE DETTAGLIATO: ${error.message} (Code: ${(error as { code?: string }).code ?? "N/A"})`;
+      const detailMsg = `Error: ${error.message} (Code: ${(error as { code?: string }).code ?? "N/A"})`;
       setToast({ message: detailMsg, type: "error" });
       setTimeout(() => setToast(null), 6000);
       alert(detailMsg);
@@ -452,7 +454,7 @@ export function DiagnosisClient({
     setIsSaving(false);
     if (error) {
       console.error("❌ SUPABASE ERROR:", error);
-      const detailMsg = `ERRORE DETTAGLIATO: ${error.message} (Code: ${(error as { code?: string }).code ?? "N/A"})`;
+      const detailMsg = `Error: ${error.message} (Code: ${(error as { code?: string }).code ?? "N/A"})`;
       setToast({ message: detailMsg, type: "error" });
       setTimeout(() => setToast(null), 6000);
       alert(detailMsg);
@@ -509,8 +511,33 @@ export function DiagnosisClient({
     setRequestStainsOpen(true);
   };
 
-  const handleRequestLab = async () => {
+  const handleRequestLab = async (kind: "IHC" | "MOLECULAR") => {
+    const block = caseData.specimens?.flatMap((specimen) => specimen.blocks ?? [])[0];
+    if (!block?.id) {
+      setToast({
+        message: "This case has no block yet. Finish grossing before requesting extra tests.",
+        type: "error",
+      });
+      setTimeout(() => setToast(null), 4000);
+      return;
+    }
+
+    const stain = labRequestSlide(kind, block.label);
+
     setRequestLabSubmitting(true);
+    const { error: slideError } = await supabase.from("slides").insert({
+      block_id: block.id,
+      stain_type: stain.stainType,
+      label: stain.label,
+      status: "pending",
+    });
+    if (slideError) {
+      setRequestLabSubmitting(false);
+      setToast({ message: slideError.message ?? "Could not create the lab request", type: "error" });
+      setTimeout(() => setToast(null), 4000);
+      return;
+    }
+
     const { error } = await supabase
       .from("cases")
       .update({ status: "processing" })
@@ -518,11 +545,11 @@ export function DiagnosisClient({
 
     setRequestLabSubmitting(false);
     if (error) {
-      setToast({ message: error.message ?? "Failed to send request", type: "error" });
-      setTimeout(() => setToast(null), 3000);
+      setToast({ message: error.message ?? "The slide was created, but the case status did not update", type: "error" });
+      setTimeout(() => setToast(null), 4000);
       return;
     }
-    setToast({ message: "Request sent to lab. Case is now processing.", type: "success" });
+    setToast({ message: `${stain.name} requested. The lab can see the new slide.`, type: "success" });
     setTimeout(() => router.push("/diagnosis"), 1500);
   };
 
@@ -599,7 +626,7 @@ export function DiagnosisClient({
     try {
       const date = new Date(d);
       if (isNaN(date.getTime())) return "—";
-      return date.toLocaleDateString("en-US", { day: "2-digit", month: "2-digit", year: "numeric" });
+      return date.toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" });
     } catch {
       return "—";
     }
@@ -612,78 +639,105 @@ export function DiagnosisClient({
     }
   }, [signModalOpen]);
 
+  const formatReportDate = (d: string | null | undefined) => {
+    if (!d) return "—";
+    try {
+      return new Date(d).toLocaleDateString("en-GB", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      });
+    } catch {
+      return "—";
+    }
+  };
+
+  const currentReport = (): ReportDocument => {
+    const specimens = (caseData.specimens ?? []).map((specimen) => {
+      const blocks = (specimen.blocks ?? [])
+        .map((block) => block.label)
+        .filter(Boolean)
+        .join(", ");
+      return `${specimen.label}${blocks ? `: blocks ${blocks}` : ""}`;
+    });
+    return buildReportDocument({
+      patientName: caseData.patient_name,
+      dob: formatDob(caseData.dob),
+      caseId,
+      received: formatReportDate(caseData.created_at),
+      department: caseData.origin_department ?? caseData.origin,
+      specimenType: caseData.specimen_type,
+      specimens,
+      clinical: clinicalText,
+      macro: macroText,
+      microscopy: caseData.micro_description,
+      immuno: immunoText,
+      molecular: molecularText,
+      diagnosis: diagnosisText,
+      signer: reportSigner(pathologistName),
+      signedAt: new Date().toLocaleString("en-GB", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+    });
+  };
+
   const generatePDF = () => {
+    const report = currentReport();
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
-    const margin = 20;
+    const margin = 18;
     const maxWidth = pageWidth - 2 * margin;
-    let yPos = margin;
+    let y = margin;
 
-    doc.setFontSize(18);
-    doc.setFont("helvetica", "bold");
-    doc.text("LEAN LAB - HISTOLOGY REPORT", pageWidth / 2, yPos, {
-      align: "center",
-    });
-    yPos += 15;
-
-    doc.setFontSize(12);
-    doc.setFont("helvetica", "normal");
-    doc.text(`Patient: ${caseData.patient_name}`, margin, yPos);
-    yPos += 7;
-    doc.text(`Case ID: ${caseData.id}`, margin, yPos);
-    yPos += 7;
-    const formatDate = (d: string | null | undefined) => {
-      if (!d) return "N/A";
-      try {
-        return new Date(d).toLocaleDateString("it-IT", {
-          day: "2-digit",
-          month: "2-digit",
-          year: "numeric",
-        });
-      } catch {
-        return "N/A";
-      }
-    };
-    doc.text(
-      `Registration Date: ${formatDate(caseData.created_at)}`,
-      margin,
-      yPos
-    );
-    yPos += 15;
-
-    doc.setFontSize(14);
-    doc.setFont("helvetica", "bold");
-    doc.text("Macroscopic/Microscopic Description", margin, yPos);
-    yPos += 8;
-    doc.setFontSize(11);
-    doc.setFont("helvetica", "normal");
-    const macroDesc =
-      macroText || "No description available.";
-    doc.text(doc.splitTextToSize(macroDesc, maxWidth), margin, yPos);
-    yPos += doc.splitTextToSize(macroDesc, maxWidth).length * 6 + 10;
-
-    if (yPos > pageHeight - 40) {
+    const ensureSpace = (needed: number) => {
+      if (y + needed <= pageHeight - 24) return;
       doc.addPage();
-      yPos = margin;
-    }
+      y = margin;
+    };
 
-    doc.setFontSize(14);
+    const writeBlock = (title: string, body: string) => {
+      ensureSpace(20);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(12);
+      doc.text(title, margin, y);
+      y += 6;
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+      const lines = doc.splitTextToSize(body, maxWidth) as string[];
+      ensureSpace(lines.length * 5);
+      doc.text(lines, margin, y);
+      y += lines.length * 5 + 6;
+    };
+
     doc.setFont("helvetica", "bold");
-    doc.text("Final Diagnosis", margin, yPos);
-    yPos += 8;
-    doc.setFontSize(11);
+    doc.setFontSize(16);
+    doc.text(report.title, pageWidth / 2, y, { align: "center" });
+    y += 10;
     doc.setFont("helvetica", "normal");
-    const diag = diagnosisText || "No diagnosis available.";
-    doc.text(doc.splitTextToSize(diag, maxWidth), margin, yPos);
-    yPos += doc.splitTextToSize(diag, maxWidth).length * 6 + 15;
-
     doc.setFontSize(10);
-    doc.setFont("helvetica", "normal");
-    doc.text("Reporting Pathologist: Dr. Valerio Esposito", margin, pageHeight - 20);
-    doc.text("Digitally Signed", pageWidth - margin, pageHeight - 20, {
-      align: "right",
-    });
+    for (const line of report.identity) {
+      doc.text(line, margin, y);
+      y += 5;
+    }
+    y += 4;
+    for (const section of report.sections) writeBlock(section.title, section.body);
+    writeBlock("Signed", `${report.signer} — ${report.signedAt}`);
+
+    const pageCount = doc.getNumberOfPages();
+    for (let page = 1; page <= pageCount; page += 1) {
+      doc.setPage(page);
+      doc.setFontSize(9);
+      doc.setFont("helvetica", "normal");
+      doc.text(report.footer, margin, pageHeight - 10);
+      doc.text(`Page ${page} of ${pageCount}`, pageWidth - margin, pageHeight - 10, {
+        align: "right",
+      });
+    }
 
     const patientLastName =
       caseData.patient_name.split(" ").pop()?.toUpperCase() || "UNKNOWN";
@@ -692,11 +746,7 @@ export function DiagnosisClient({
 
   const openExternalViewer = () => {
     const slide = slideStripItems.find((s) => s.id === selectedSlideId);
-    const url =
-      slide?.image_url ??
-      SLIDE_VIEWER_URLS[
-        Math.floor(Math.random() * SLIDE_VIEWER_URLS.length)
-      ];
+    const url = slide?.image_url || ("thumbUrl" in (slide ?? {}) ? (slide as { thumbUrl?: string }).thumbUrl : null) || SLIDE_VIEWER_URLS[0];
     window.open(url, "_blank");
   };
 
@@ -715,12 +765,10 @@ export function DiagnosisClient({
     diagnosisText !== lastSavedRef.current.diagnosis;
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-zinc-50 font-sans">
-      {/* Top Bar - Glassmorphism */}
-      <header className="flex h-16 shrink-0 items-center justify-between gap-6 border-b border-zinc-200/80 bg-white/80 px-6 backdrop-blur-md">
-        {/* Left: Patient */}
+    <div className="flex h-screen flex-col overflow-hidden bg-zinc-950 font-sans text-zinc-100">
+      <header className="flex h-16 shrink-0 items-center justify-between gap-6 border-b border-zinc-800/80 bg-zinc-950/90 px-6 backdrop-blur-md">
         <div className="min-w-0 shrink-0">
-          <h1 className="truncate text-xl font-semibold text-zinc-900">
+          <h1 className="truncate text-xl font-semibold text-zinc-50">
             {caseData.patient_name}
           </h1>
           <p className="font-mono text-sm text-zinc-500">{caseData.id}</p>
@@ -734,8 +782,8 @@ export function DiagnosisClient({
             disabled={isSaving}
             title={hasUnsavedChanges ? "Save (unsaved changes)" : "Save"}
             className={cn(
-              "relative flex size-10 items-center justify-center rounded-xl transition-all hover:bg-zinc-100 hover:text-blue-600",
-              hasUnsavedChanges ? "text-blue-600" : "text-zinc-500"
+              "relative flex size-10 items-center justify-center rounded-xl text-zinc-300 transition-all hover:bg-zinc-800 hover:text-white",
+              hasUnsavedChanges && "text-blue-300"
             )}
           >
             <Save className="size-5" />
@@ -760,26 +808,25 @@ export function DiagnosisClient({
             onClick={() => setSignModalOpen(true)}
             className="rounded-xl bg-emerald-600 px-5 font-semibold text-white shadow-md hover:bg-emerald-500"
           >
-            🖋️ Sign Report
+            Sign report
           </Button>
         </div>
       </header>
 
       {/* Main Content - Split View */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Panel - 35% - The Source */}
-        <aside className="flex w-[35%] shrink-0 flex-col border-r border-zinc-200 bg-white">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+        <aside className="flex max-h-[40vh] w-full shrink-0 flex-col border-b border-zinc-800 bg-zinc-950 lg:max-h-none lg:w-[38%] lg:border-b-0 lg:border-r">
           <Tabs defaultValue="explorer" className="flex min-h-0 flex-1 flex-col">
-            <TabsList className="h-12 shrink-0 rounded-none border-b border-zinc-200 bg-transparent px-4">
+            <TabsList className="h-12 shrink-0 rounded-none border-b border-zinc-800 bg-transparent px-4">
               <TabsTrigger
                 value="explorer"
-                className="rounded-none border-b-2 border-transparent data-[state=active]:border-blue-600 data-[state=active]:text-blue-600"
+                className="rounded-none border-b-2 border-transparent text-zinc-400 data-[state=active]:border-blue-400 data-[state=active]:text-blue-300"
               >
                 Specimen Explorer
               </TabsTrigger>
               <TabsTrigger
                 value="form"
-                className="rounded-none border-b-2 border-transparent data-[state=active]:border-blue-600 data-[state=active]:text-blue-600"
+                className="rounded-none border-b-2 border-transparent text-zinc-400 data-[state=active]:border-blue-400 data-[state=active]:text-blue-300"
               >
                 Scanned Form
               </TabsTrigger>
@@ -789,7 +836,7 @@ export function DiagnosisClient({
               className="m-0 flex-1 overflow-auto p-4 data-[state=inactive]:hidden"
             >
               {caseData.request_url ? (
-                <div className="relative w-full min-h-[600px] overflow-hidden rounded-xl border border-zinc-200 bg-zinc-100">
+                <div className="relative min-h-[320px] w-full overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 lg:min-h-[600px]">
                   <iframe
                     src={caseData.request_url}
                     title="Scanned request form"
@@ -797,7 +844,7 @@ export function DiagnosisClient({
                   />
                 </div>
               ) : (
-                <div className="flex min-h-[600px] w-full items-center justify-center rounded-xl border border-zinc-200 bg-zinc-100">
+                <div className="flex min-h-[320px] w-full items-center justify-center rounded-xl border border-zinc-700 bg-zinc-900 lg:min-h-[600px]">
                   <p className="text-sm text-zinc-500">
                     No scanned request
                   </p>
@@ -810,7 +857,7 @@ export function DiagnosisClient({
             >
               <div className="space-y-4">
                 <section>
-                  <h3 className="mb-2 text-sm font-medium text-zinc-700">
+                  <h3 className="mb-2 text-sm font-medium text-zinc-300">
                     Specimen Explorer
                   </h3>
                   {caseData.specimens?.length ? (
@@ -824,10 +871,10 @@ export function DiagnosisClient({
                             (specimen.blocks ?? []).map((block) => (
                               <div
                                 key={block.id}
-                                className="rounded-lg border border-zinc-200 bg-zinc-50/80 p-3"
+                                className="rounded-lg border border-zinc-800 bg-zinc-900 p-3"
                               >
                                 <div className="mb-2 flex items-center justify-between gap-2">
-                                  <p className="font-mono text-sm font-medium text-zinc-800">
+                                  <p className="font-mono text-sm font-medium text-zinc-100">
                                     {block.label ?? block.id.slice(0, 8)}
                                   </p>
                                   <button
@@ -838,7 +885,7 @@ export function DiagnosisClient({
                                         block.label ?? block.id.slice(0, 8)
                                       )
                                     }
-                                    className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-100"
+                                    className="inline-flex items-center gap-1 rounded-lg border border-blue-500/40 bg-blue-500/10 px-2.5 py-1 text-xs font-medium text-blue-300 transition-colors hover:bg-blue-500/20"
                                   >
                                     <PlusCircle className="size-3.5" />
                                     Request Extra Test
@@ -863,6 +910,8 @@ export function DiagnosisClient({
                                           className={cn(
                                             "inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition-all",
                                             slideBadgeClasses(slide.stain_type),
+                                            selectedSlideId === slide.id &&
+                                              "ring-2 ring-white ring-offset-2 ring-offset-zinc-900",
                                             isPending &&
                                               "cursor-not-allowed opacity-70"
                                           )}
@@ -905,6 +954,25 @@ export function DiagnosisClient({
                     </p>
                   )}
                 </section>
+                <section>
+                  <h3 className="mb-2 text-sm font-medium text-zinc-300">
+                    {selectedSlide?.label ?? "Slide"}
+                  </h3>
+                  {selectedSlide && selectedSlide.status !== "pending" ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={selectedSlide.thumbUrl}
+                      alt={selectedSlide.label ?? "Selected slide"}
+                      className="max-h-[420px] w-full rounded-xl border border-zinc-700 bg-black object-contain"
+                    />
+                  ) : selectedSlide ? (
+                    <p className="rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-8 text-center text-sm text-zinc-500">
+                      This slide is still in the lab.
+                    </p>
+                  ) : (
+                    <p className="text-sm text-zinc-500">Select a slide.</p>
+                  )}
+                </section>
               </div>
             </TabsContent>
           </Tabs>
@@ -913,22 +981,39 @@ export function DiagnosisClient({
         {/* Right Panel - 65% - The Editor */}
         <main
           ref={editorPanelRef}
-          className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-zinc-50 p-6"
+          className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-zinc-950 p-6"
         >
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto rounded-xl border border-zinc-200 bg-white p-8 shadow-sm">
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-900 p-8 pb-28 shadow-sm">
             <div className="flex flex-col gap-6">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
+                    Report
+                  </p>
+                  <p className="text-sm text-zinc-400">
+                    The preview and the PDF use the same sections.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSignModalOpen(true)}
+                  className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500"
+                >
+                  Preview report
+                </button>
+              </div>
               {/* 1. CLINICAL INFORMATION */}
               <section>
                 <span className="mb-2 block text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
                   Clinical Information
                 </span>
-                <div className="rounded-r border-l-4 border-blue-500 bg-zinc-50 px-4 py-3">
+                <div className="rounded-r border-l-4 border-blue-500 bg-zinc-950 px-4 py-3">
                   <Textarea
                     placeholder="Clinical information from clinician..."
                     value={clinicalText}
                     onChange={(e) => setClinicalText(e.target.value)}
                     rows={3}
-                    className="min-h-[80px] w-full resize-y border-0 bg-transparent p-0 text-base leading-relaxed text-zinc-700 placeholder:text-zinc-400 focus-visible:ring-0 focus-visible:ring-offset-0"
+                    className="min-h-[80px] w-full resize-y border-0 bg-transparent p-0 text-base leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus-visible:ring-0 focus-visible:ring-offset-0"
                   />
                 </div>
               </section>
@@ -944,7 +1029,7 @@ export function DiagnosisClient({
                       type="button"
                       onClick={() => handleToggleDictation("macro")}
                       className={cn(
-                        "inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-500 hover:bg-zinc-100",
+                        "inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-300 hover:bg-zinc-800",
                         isListening && activeField === "macro" && "text-red-600"
                       )}
                       title="Dictate into Macroscopic Description"
@@ -964,7 +1049,7 @@ export function DiagnosisClient({
                         type="button"
                         onClick={() => handleAiPolish("macro")}
                         disabled={isPolishing}
-                        className="inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-500 hover:bg-zinc-100 disabled:opacity-60"
+                        className="inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-60"
                         title="AI Polish"
                       >
                         <Sparkles className="mr-1 size-3.5" />
@@ -980,17 +1065,17 @@ export function DiagnosisClient({
                   value={macroText}
                   onChange={(e) => setMacroText(e.target.value)}
                   rows={3}
-                  className="min-h-[80px] w-full resize-y border-0 bg-transparent p-0 text-base leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus-visible:ring-0 focus-visible:ring-offset-0"
+                  className="min-h-[80px] w-full resize-y border-0 bg-transparent p-0 text-base leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus-visible:ring-0 focus-visible:ring-offset-0"
                 />
               </section>
 
               {/* 3. IMMUNOHISTOCHEMISTRY (Collapsible) */}
-              <section className="rounded-lg border border-zinc-200 bg-white">
+              <section className="rounded-lg border border-zinc-700 bg-zinc-950">
                 <div className="flex items-center justify-between gap-2 px-4 py-3">
                   <button
                     type="button"
                     onClick={() => setImmunoExpanded((e) => !e)}
-                    className="flex flex-1 items-center justify-between text-left transition-colors hover:bg-zinc-50/80 -mx-2 px-2 py-1 rounded"
+                    className="flex flex-1 items-center justify-between rounded px-2 py-1 text-left transition-colors hover:bg-zinc-800 -mx-2"
                   >
                     <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
                       Immunohistochemistry
@@ -1003,21 +1088,21 @@ export function DiagnosisClient({
                   </button>
                   <button
                     type="button"
-                    onClick={handleRequestLab}
+                    onClick={() => handleRequestLab("IHC")}
                     disabled={requestLabSubmitting}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-100 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-50"
                   >
-                    ➕ {requestLabSubmitting ? "Sending..." : "Request IHC"}
+                    {requestLabSubmitting ? "Sending..." : "Request IHC"}
                   </button>
                 </div>
                 {immunoExpanded && (
-                  <div className="border-t border-zinc-100 px-4 py-3">
+                  <div className="border-t border-zinc-800 px-4 py-3">
                     <div className="mb-2 flex items-center justify-end gap-1">
                       <button
                         type="button"
                         onClick={() => handleToggleDictation("immuno")}
                         className={cn(
-                          "inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-500 hover:bg-zinc-100",
+                          "inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-300 hover:bg-zinc-800",
                           isListening &&
                             activeField === "immuno" &&
                             "text-red-600"
@@ -1039,7 +1124,7 @@ export function DiagnosisClient({
                           type="button"
                           onClick={() => handleAiPolish("immuno")}
                           disabled={isPolishing}
-                          className="inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-500 hover:bg-zinc-100 disabled:opacity-60"
+                          className="inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-60"
                           title="AI Polish"
                         >
                           <Sparkles className="mr-1 size-3.5" />
@@ -1054,19 +1139,19 @@ export function DiagnosisClient({
                       value={immunoText}
                       onChange={(e) => setImmunoText(e.target.value)}
                       rows={3}
-                      className="min-h-[80px] w-full resize-y border-0 bg-transparent p-0 text-base leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus-visible:ring-0 focus-visible:ring-offset-0"
+                      className="min-h-[80px] w-full resize-y border-0 bg-transparent p-0 text-base leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus-visible:ring-0 focus-visible:ring-offset-0"
                     />
                   </div>
                 )}
               </section>
 
               {/* 4. MOLECULAR PATHOLOGY (Collapsible) */}
-              <section className="rounded-lg border border-zinc-200 bg-white">
+              <section className="rounded-lg border border-zinc-700 bg-zinc-950">
                 <div className="flex items-center justify-between gap-2 px-4 py-3">
                   <button
                     type="button"
                     onClick={() => setMolecularExpanded((e) => !e)}
-                    className="flex flex-1 items-center justify-between text-left transition-colors hover:bg-zinc-50/80 -mx-2 px-2 py-1 rounded"
+                    className="flex flex-1 items-center justify-between rounded px-2 py-1 text-left transition-colors hover:bg-zinc-800 -mx-2"
                   >
                     <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
                       Molecular Pathology
@@ -1079,21 +1164,21 @@ export function DiagnosisClient({
                   </button>
                   <button
                     type="button"
-                    onClick={handleRequestLab}
+                    onClick={() => handleRequestLab("MOLECULAR")}
                     disabled={requestLabSubmitting}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-medium text-teal-800 transition-colors hover:bg-teal-100 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-teal-500/40 bg-teal-500/15 px-3 py-1.5 text-xs font-medium text-teal-200 transition-colors hover:bg-teal-500/25 disabled:opacity-50"
                   >
-                    ➕ {requestLabSubmitting ? "Sending..." : "Request Molecular"}
+                    {requestLabSubmitting ? "Sending..." : "Request Molecular"}
                   </button>
                 </div>
                 {molecularExpanded && (
-                  <div className="border-t border-zinc-100 px-4 py-3">
+                  <div className="border-t border-zinc-800 px-4 py-3">
                     <div className="mb-2 flex items-center justify-end gap-1">
                       <button
                         type="button"
                         onClick={() => handleToggleDictation("molecular")}
                         className={cn(
-                          "inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-500 hover:bg-zinc-100",
+                          "inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-300 hover:bg-zinc-800",
                           isListening &&
                             activeField === "molecular" &&
                             "text-red-600"
@@ -1115,7 +1200,7 @@ export function DiagnosisClient({
                           type="button"
                           onClick={() => handleAiPolish("molecular")}
                           disabled={isPolishing}
-                          className="inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-500 hover:bg-zinc-100 disabled:opacity-60"
+                          className="inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-60"
                           title="AI Polish"
                         >
                           <Sparkles className="mr-1 size-3.5" />
@@ -1130,7 +1215,7 @@ export function DiagnosisClient({
                       value={molecularText}
                       onChange={(e) => setMolecularText(e.target.value)}
                       rows={3}
-                      className="min-h-[80px] w-full resize-y border-0 bg-transparent p-0 text-base leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus-visible:ring-0 focus-visible:ring-offset-0"
+                      className="min-h-[80px] w-full resize-y border-0 bg-transparent p-0 text-base leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus-visible:ring-0 focus-visible:ring-offset-0"
                     />
                   </div>
                 )}
@@ -1147,7 +1232,7 @@ export function DiagnosisClient({
                       type="button"
                       onClick={() => handleToggleDictation("diagnosis")}
                       className={cn(
-                        "inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-500 hover:bg-zinc-100",
+                        "inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-300 hover:bg-zinc-800",
                         isListening &&
                           activeField === "diagnosis" &&
                           "text-red-600"
@@ -1169,7 +1254,7 @@ export function DiagnosisClient({
                         type="button"
                         onClick={() => handleAiPolish("diagnosis")}
                         disabled={isPolishing}
-                        className="inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-500 hover:bg-zinc-100 disabled:opacity-60"
+                        className="inline-flex items-center justify-center rounded-full px-3 py-1 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-60"
                         title="AI Polish"
                       >
                         <Sparkles className="mr-1 size-3.5" />
@@ -1185,7 +1270,7 @@ export function DiagnosisClient({
                   value={diagnosisText}
                   onChange={(e) => setDiagnosisText(e.target.value)}
                   rows={3}
-                  className="min-h-[80px] w-full resize-y border-0 bg-transparent p-0 text-base leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus-visible:ring-0 focus-visible:ring-offset-0"
+                  className="min-h-[80px] w-full resize-y border-0 bg-transparent p-0 text-base leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus-visible:ring-0 focus-visible:ring-offset-0"
                 />
               </section>
 
@@ -1194,11 +1279,9 @@ export function DiagnosisClient({
                 <span className="mb-2 block text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
                   Patient History
                 </span>
-                <div className="rounded-lg border border-zinc-200 bg-zinc-50/50 px-4 py-3">
+                <div className="rounded-lg border border-zinc-700 bg-zinc-950 px-4 py-3">
                   <p className="text-sm leading-relaxed text-zinc-400">
-                    2023-11: Excision of benign nevus (Left arm).
-                    <br />
-                    2021-04: Routine colonoscopy, no active inflammation.
+                    No earlier report for this patient.
                   </p>
                 </div>
               </section>
@@ -1288,38 +1371,36 @@ export function DiagnosisClient({
 
             {/* Document Content - Formal Medical Paper Style */}
             <div className="flex-1 overflow-auto p-8 font-sans text-black">
-              <div className="mx-auto max-w-2xl">
-                <h1 className="mb-8 text-center text-2xl font-bold tracking-tight">
-                  Final Pathology Report
-                </h1>
-
-                <div className="mb-6 space-y-1 text-sm">
-                  <p><span className="font-medium text-zinc-600">Patient:</span> {caseData.patient_name}</p>
-                  <p><span className="font-medium text-zinc-600">DOB:</span> {formatDob(caseData.dob)}</p>
-                  <p><span className="font-medium text-zinc-600">Case ID:</span> {caseId}</p>
-                </div>
-
-                <div className="mb-8 border-t border-zinc-200 pt-6">
-                  <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-zinc-600">
-                    Diagnosis
-                  </h2>
-                  <p className="whitespace-pre-wrap text-base leading-relaxed text-zinc-900">
-                    {diagnosisText || "—"}
-                  </p>
-                </div>
-
-                <div className="flex justify-end border-t border-zinc-200 pt-6">
-                  <div className="text-right">
-                    <p className="font-mono text-xs text-zinc-500">Electronically Signed</p>
-                    <p
-                      className="mt-1 border-b-2 border-zinc-800 pb-1 font-serif text-2xl italic tracking-wide text-zinc-800"
-                      style={{ fontFamily: "'Georgia', 'Times New Roman', serif" }}
-                    >
-                      {pathologistName || "Dr. Pathologist"}
-                    </p>
+              {(() => {
+                const report = currentReport();
+                return (
+                  <div className="mx-auto max-w-2xl">
+                    <h1 className="mb-6 text-center text-2xl font-bold tracking-tight">
+                      {report.title}
+                    </h1>
+                    <div className="mb-6 space-y-1 text-sm">
+                      {report.identity.map((line) => (
+                        <p key={line}>{line}</p>
+                      ))}
+                    </div>
+                    {report.sections.map((section) => (
+                      <section key={section.title} className="mb-6 border-t border-zinc-200 pt-4">
+                        <h2 className="mb-2 text-sm font-semibold uppercase tracking-wider text-zinc-600">
+                          {section.title}
+                        </h2>
+                        <p className="whitespace-pre-wrap text-base leading-relaxed text-zinc-900">
+                          {section.body}
+                        </p>
+                      </section>
+                    ))}
+                    <div className="border-t border-zinc-200 pt-4 text-right">
+                      <p className="font-mono text-xs text-zinc-500">{report.footer}</p>
+                      <p className="mt-1 font-serif text-xl italic text-zinc-800">{report.signer}</p>
+                      <p className="text-sm text-zinc-600">{report.signedAt}</p>
+                    </div>
                   </div>
-                </div>
-              </div>
+                );
+              })()}
             </div>
 
             {/* Modal Footer */}

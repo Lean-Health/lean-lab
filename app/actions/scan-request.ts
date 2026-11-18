@@ -2,7 +2,9 @@
 
 import OpenAI from "openai";
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import { geminiApiKey } from "@/core/ai/gemini-secret";
 import { isAiEnabled } from "@/core/ai/provider";
+import { chooseScanRoute, GEMINI_SCAN_MODELS, isRetryableGeminiError } from "@/core/domain/demo-flow";
 
 export interface ScannedMedicalData {
   patient_name: string | null;
@@ -63,28 +65,40 @@ async function scanWithGemini(
   base64: string,
   mimeType: string
 ): Promise<string> {
-  const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-  if (!apiKey) throw new Error("GOOGLE_GENERATIVE_AI_API_KEY is not set");
+  const apiKey = geminiApiKey();
+  if (!apiKey) throw new Error("Gemini API key is not set");
 
   const genAI = new GoogleGenerativeAI(apiKey);
-  const model = genAI.getGenerativeModel({
-    model: "gemini-2.5-flash",
-    generationConfig: {
-      responseMimeType: "application/json",
-      temperature: 0.1,
-    },
-  });
+  let lastError: unknown;
 
-  const result = await model.generateContent([
-    { text: EXTRACTION_PROMPT },
-    {
-      inlineData: {
-        mimeType,
-        data: base64,
-      },
-    },
-  ]);
-  return result.response.text();
+  for (const modelName of GEMINI_SCAN_MODELS) {
+    try {
+      const model = genAI.getGenerativeModel({
+        model: modelName,
+        generationConfig: {
+          responseMimeType: "application/json",
+          temperature: 0.1,
+        },
+      });
+      const result = await model.generateContent([
+        { text: EXTRACTION_PROMPT },
+        {
+          inlineData: {
+            mimeType,
+            data: base64,
+          },
+        },
+      ]);
+      const text = result.response.text();
+      if (text.trim()) return text;
+    } catch (error) {
+      lastError = error;
+      const message = error instanceof Error ? error.message : String(error);
+      if (!isRetryableGeminiError(message)) throw error;
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error("Gemini scan failed");
 }
 
 async function scanWithOpenAI(
@@ -145,16 +159,22 @@ export async function scanMedicalRequest(
   let text: string | undefined;
   let lastError: unknown;
 
-  if (process.env.GOOGLE_GENERATIVE_AI_API_KEY) {
+  const route = chooseScanRoute({
+    hasOpenAi: Boolean(process.env.OPENAI_API_KEY),
+    hasGemini: Boolean(geminiApiKey()),
+    mimeType,
+  });
+
+  if (route === "gemini") {
     try {
       text = await scanWithGemini(base64, mimeType);
     } catch (err) {
-      console.error("Gemini scan error; trying OpenAI fallback:", err);
+      console.error("Gemini scan error:", err);
       lastError = err;
     }
   }
 
-  if (!text) {
+  if (!text && process.env.OPENAI_API_KEY && mimeType !== "application/pdf") {
     try {
       text = await scanWithOpenAI(base64, mimeType);
     } catch (err) {

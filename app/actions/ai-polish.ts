@@ -1,6 +1,7 @@
 "use server";
 
 import OpenAI from "openai";
+import { geminiApiKey } from "@/core/ai/gemini-secret";
 import { isAiEnabled } from "@/core/ai/provider";
 
 export async function polishTextAction(text: string) {
@@ -82,7 +83,7 @@ export async function refineMacroDescriptionAction(text: string) {
   if (!isAiEnabled()) return text;
   if (!text || text.trim().length < 3) return text;
 
-  const googleKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  const googleKey = geminiApiKey();
   const prompt = `Detect the language of the provided text. Refine it as a professional pathologist in that SAME language. Fix medical terms and flow. Return only the refined text.
 
 Text to refine:
@@ -92,14 +93,25 @@ ${text}`;
   if (googleKey) {
     try {
       const { GoogleGenerativeAI } = await import("@google/generative-ai");
+      const { GEMINI_SCAN_MODELS, isRetryableGeminiError } = await import("@/core/domain/demo-flow");
       const genAI = new GoogleGenerativeAI(googleKey);
-      const model = genAI.getGenerativeModel({
-        model: "gemini-2.5-flash",
-        generationConfig: { temperature: 0.2 },
-      });
-      const result = await model.generateContent(prompt);
-      const refined = result.response.text()?.trim();
-      if (refined) return refined;
+      let lastError: unknown;
+      for (const modelName of GEMINI_SCAN_MODELS) {
+        try {
+          const model = genAI.getGenerativeModel({
+            model: modelName,
+            generationConfig: { temperature: 0.2 },
+          });
+          const result = await model.generateContent(prompt);
+          const refined = result.response.text()?.trim();
+          if (refined) return refined;
+        } catch (error) {
+          lastError = error;
+          const message = error instanceof Error ? error.message : String(error);
+          if (!isRetryableGeminiError(message)) throw error;
+        }
+      }
+      if (lastError) throw lastError;
     } catch (error) {
       console.error("Macro refine Gemini error; falling back to OpenAI:", error);
     }

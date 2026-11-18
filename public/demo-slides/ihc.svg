@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480" viewBox="0 0 640 480">
+  <rect width="640" height="480" fill="#f3eee4"/>
+  <circle cx="280" cy="220" r="110" fill="#8b5a2b" opacity="0.35"/>
+  <circle cx="340" cy="200" r="28" fill="#5c3b1e"/>
+  <circle cx="230" cy="260" r="18" fill="#5c3b1e"/>
+  <text x="24" y="440" font-family="Arial,sans-serif" font-size="22" fill="#5c3a44">Demonstration slide - IHC</text>
+</svg>

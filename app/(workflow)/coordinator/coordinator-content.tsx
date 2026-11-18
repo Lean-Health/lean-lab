@@ -346,11 +346,11 @@ export function CoordinatorContent() {
       </header>
 
       {/* Main - Two columns (desk) or full width (analytics/explorer) */}
-      <div className="flex flex-1 min-h-0">
+      <div className="flex min-h-0 flex-1 flex-col xl:flex-row">
         {view === "desk" && (
           <>
         {/* Left - Main content */}
-        <main className="flex-1 overflow-auto px-8 py-10">
+        <main className="min-w-0 flex-1 overflow-auto px-6 py-8 xl:px-8 xl:py-10">
           <div className="mx-auto max-w-4xl space-y-10">
             {/* KPI Ribbon */}
             <section className="grid grid-cols-1 gap-6 sm:grid-cols-3">
@@ -602,7 +602,7 @@ export function CoordinatorContent() {
         </main>
 
         {/* Right - Pathologist Workload */}
-        <aside className="w-72 shrink-0 border-l border-zinc-800/80 bg-zinc-950/50 p-6 backdrop-blur-sm">
+        <aside className="w-full shrink-0 border-t border-zinc-800/80 bg-zinc-950/50 p-6 backdrop-blur-sm xl:w-72 xl:border-l xl:border-t-0">
           <h3 className="mb-4 flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-zinc-500">
             <Users className="size-4" />
             Pathologist Workload

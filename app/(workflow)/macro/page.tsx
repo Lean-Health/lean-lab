@@ -97,7 +97,7 @@ export default function MacroStationPage() {
 
   const formatLastUpdated = (d: Date | null) => {
     if (!d) return "—";
-    return d.toLocaleTimeString("it-IT", {
+    return d.toLocaleTimeString("en-GB", {
       hour: "2-digit",
       minute: "2-digit",
       second: "2-digit",
@@ -165,7 +165,7 @@ export default function MacroStationPage() {
               )}
             >
               <span className="text-xs font-medium uppercase tracking-wider text-zinc-500">
-                Completed Today
+                Grossing done
               </span>
               <span className="text-4xl font-bold tracking-tight text-zinc-50">
                 {completedCases.length}

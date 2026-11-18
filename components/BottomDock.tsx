@@ -54,22 +54,15 @@ export function BottomDock() {
     >
       {dockItems.map(({ role, icon: Icon, label }) => {
         const active = isRoleActive(role, pathname);
-        const href =
-          role === "home"
-            ? "/"
-            : role === "pathologist"
-              ? "/diagnosis"
-              : role === "acceptance"
-                ? "/acceptance"
-                : role === "macro"
-                  ? "/macro"
-                  : role === "micro"
-                    ? "/micro"
-                    : role === "coordinator"
-                      ? "/coordinator"
-                      : role === "billing"
-                        ? "/billing"
-                        : `/dashboard?role=${role}`;
+        const href = {
+          home: "/",
+          acceptance: "/acceptance",
+          macro: "/macro",
+          micro: "/micro",
+          coordinator: "/coordinator",
+          pathologist: "/diagnosis",
+          billing: "/billing",
+        }[role];
 
         return (
           <Link

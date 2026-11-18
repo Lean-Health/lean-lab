@@ -40,6 +40,7 @@ interface ExistingCase {
   request_url?: string | null;
   clinical_info?: string | null;
   is_urgent?: boolean;
+  origin?: string | null;
 }
 
 interface NewCaseSheetProps {
@@ -58,6 +59,12 @@ const SPECIMEN_TYPES = [
 ];
 
 const SPECIMEN_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+function specimenChoice(value: string): string {
+  const exact = SPECIMEN_TYPES.find((t) => t.toLowerCase() === value.toLowerCase());
+  if (exact) return exact;
+  return value;
+}
 
 function calculateAge(dob: string): number | null {
   if (!dob) return null;
@@ -199,17 +206,6 @@ async function printLabels(
 
   printWindow.document.write(html);
   printWindow.document.close();
-
-  let printed = false;
-  const doPrint = () => {
-    if (printed || printWindow.closed) return;
-    printed = true;
-    printWindow.print();
-    printWindow.onafterprint = () => printWindow.close();
-    setTimeout(() => printWindow.close(), 500);
-  };
-  printWindow.onload = () => setTimeout(doPrint, 500);
-  setTimeout(doPrint, 1500);
 }
 
 export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseSheetProps) {
@@ -228,6 +224,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
   const [pdfToast, setPdfToast] = useState(false);
   const [pdfLoading, setPdfLoading] = useState(false);
   const [clinicalNotes, setClinicalNotes] = useState("");
+  const [referringDoctor, setReferringDoctor] = useState("");
   const [scanLoading, setScanLoading] = useState(false);
   const [scanToast, setScanToast] = useState(false);
   const [errorToast, setErrorToast] = useState<string | null>(null);
@@ -263,6 +260,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
       setIsUrgent(Boolean(existingCase.is_urgent));
       setRequestUrl(existingCase.request_url ?? null);
       setClinicalNotes(existingCase.clinical_info ?? "");
+      setReferringDoctor(existingCase.origin ?? "");
     } else if (isOpen && !existingCase) {
       getNextCaseId().then(setCaseId);
       setName("");
@@ -273,6 +271,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
       setIsUrgent(false);
       setRequestUrl(null);
       setClinicalNotes("");
+      setReferringDoctor("");
     }
   }, [isOpen, existingCase]);
 
@@ -325,14 +324,12 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
         }
         if (extracted.dob && !dob) setDob(extracted.dob);
         if (extracted.specimen_type && !specimenType) {
-          const match = SPECIMEN_TYPES.find(
-            (t) =>
-              t.toLowerCase() === extracted.specimen_type?.toLowerCase()
-          );
-          if (match) setSpecimenType(match);
-          else setSpecimenType(extracted.specimen_type);
+          setSpecimenType(specimenChoice(extracted.specimen_type));
         }
         if (extracted.clinical_notes) setClinicalNotes(extracted.clinical_notes);
+        if (extracted.doctor_name && !referringDoctor.trim()) {
+          setReferringDoctor(extracted.doctor_name);
+        }
 
         setScanToast(true);
         setTimeout(() => setScanToast(false), 3000);
@@ -355,7 +352,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
         e.target.value = "";
       }
     },
-    [name, surname, dob, specimenType]
+    [name, surname, dob, specimenType, referringDoctor]
   );
 
   const handlePdfUpload = useCallback(
@@ -440,6 +437,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
             specimen_type: specimenType,
             request_url: requestUrl || null,
             clinical_info: clinicalNotes.trim() || null,
+            origin: referringDoctor.trim() || null,
             is_urgent: isUrgent,
           })
           .eq("id", caseId);
@@ -506,6 +504,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
             status: "registered",
             request_url: requestUrl || null,
             clinical_info: clinicalNotes.trim() || null,
+            origin: referringDoctor.trim() || null,
             is_urgent: isUrgent,
             created_at: new Date().toISOString(),
           })
@@ -560,6 +559,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
         setSpecimens([{ label: "A", description: "" }]);
         setRequestUrl(null);
         setClinicalNotes("");
+        setReferringDoctor("");
       }
     } catch (err: unknown) {
       console.error("❌ UNEXPECTED ERROR:", err);
@@ -721,6 +721,19 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
               </div>
             </section>
 
+            <section className="space-y-2">
+              <Label htmlFor="referringDoctor" className="text-zinc-400">
+                Referring doctor
+              </Label>
+              <Input
+                id="referringDoctor"
+                value={referringDoctor}
+                onChange={(e) => setReferringDoctor(e.target.value)}
+                placeholder="Filled by the request scan"
+                className="border-zinc-800 bg-zinc-900 text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-700"
+              />
+            </section>
+
             {/* Clinical Notes */}
             <section className="space-y-2">
               <Label htmlFor="clinicalNotes" className="text-zinc-400">
@@ -752,7 +765,10 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
                   className="flex h-10 w-full rounded-md border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 focus:border-zinc-700 focus:outline-none"
                 >
                   <option value="">Select...</option>
-                  {SPECIMEN_TYPES.map((t) => (
+                  {(specimenType && !SPECIMEN_TYPES.includes(specimenType)
+                    ? [specimenType, ...SPECIMEN_TYPES]
+                    : SPECIMEN_TYPES
+                  ).map((t) => (
                     <option key={t} value={t}>
                       {t}
                     </option>

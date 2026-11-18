@@ -15,6 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
 import { NewCaseSheet } from "@/components/workflow/NewCaseSheet";
+import { isReceivedToday } from "@/core/domain/demo-flow";
 import { Inter } from "next/font/google";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
@@ -43,6 +44,8 @@ interface CaseWithSpecimens {
   is_urgent?: boolean;
   request_url?: string | null;
   clinical_info?: string | null;
+  origin?: string | null;
+  created_at?: string | null;
   specimens?: SpecimenRow[];
 }
 
@@ -96,6 +99,7 @@ export default function AcceptanceStationPage() {
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
+  const [todayOnly, setTodayOnly] = useState(true);
   const [editingCase, setEditingCase] = useState<CaseWithSpecimens | null>(null);
 
   const loadCases = async () => {
@@ -140,6 +144,8 @@ export default function AcceptanceStationPage() {
     setEditingCase(null);
   };
 
+  const visibleCases = cases.filter((c) => !todayOnly || isReceivedToday(c.created_at, new Date()));
+
   const handleDeleteCase = async (caseId: string, e: React.MouseEvent) => {
     e.stopPropagation();
     const confirmed = window.confirm("Are you sure you want to delete this case? This action cannot be undone.");
@@ -169,6 +175,15 @@ export default function AcceptanceStationPage() {
         <h1 className="text-xl font-bold tracking-tight text-zinc-50">
           Accessioning
         </h1>
+        <div className="flex items-center gap-3">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setTodayOnly((value) => !value)}
+            className="rounded-full border-zinc-700 bg-transparent text-zinc-200 hover:bg-zinc-800"
+          >
+            {todayOnly ? "Today" : "All cases"}
+          </Button>
         <Button
           onClick={openForNew}
           className="rounded-full bg-blue-600 px-6 py-5 text-base font-semibold text-white shadow-lg shadow-blue-600/30 transition-all hover:bg-blue-500 hover:shadow-blue-600/40"
@@ -176,6 +191,7 @@ export default function AcceptanceStationPage() {
           <Plus className="mr-2 size-5" />
           New Case (+)
         </Button>
+        </div>
       </header>
 
       {/* Main Content - pb-32 for bottom dock clearance, full width */}
@@ -185,10 +201,12 @@ export default function AcceptanceStationPage() {
             <div className="flex items-center justify-center py-24">
               <p className="text-sm text-zinc-500">Loading cases...</p>
             </div>
-          ) : cases.length === 0 ? (
+          ) : visibleCases.length === 0 ? (
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/30 py-24 text-center">
               <p className="text-zinc-500">
-                No cases found. Click &quot;New Case (+)&quot; to start.
+                {todayOnly
+                  ? "No cases registered today. Switch to All cases, or register a new one."
+                  : "No cases found. Click \"New Case (+)\" to start."}
               </p>
             </div>
           ) : (
@@ -226,7 +244,7 @@ export default function AcceptanceStationPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {cases.map((c) => (
+                  {visibleCases.map((c) => (
                     <TableRow
                       key={c.id}
                       className="group cursor-pointer border-zinc-800/60 bg-zinc-900/50 transition-colors hover:bg-zinc-800"
@@ -327,6 +345,7 @@ export default function AcceptanceStationPage() {
                 })),
                 request_url: editingCase.request_url,
                 clinical_info: editingCase.clinical_info,
+                origin: editingCase.origin,
                 is_urgent: editingCase.is_urgent,
               }
             : null

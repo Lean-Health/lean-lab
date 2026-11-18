@@ -27,6 +27,18 @@ import { Inter } from "next/font/google";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
+function printCassetteLabel(caseId: string, blockLabel: string, patientName: string): boolean {
+  const printWindow = window.open("", "", "width=420,height=260");
+  if (!printWindow) return false;
+  const safe = (value: string) =>
+    value.replace(/[&<>"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[char] ?? char));
+  printWindow.document.write(`<!DOCTYPE html><html><head><title>Cassette ${safe(blockLabel)}</title>
+    <style>body{font-family:Arial,sans-serif;margin:24px;color:#111}h1{font-size:28px;margin:0 0 8px}p{margin:4px 0}small{color:#444}</style>
+    </head><body><small>Demonstration label</small><h1>${safe(blockLabel)}</h1><p>${safe(caseId)}</p><p>${safe(patientName || "—")}</p></body></html>`);
+  printWindow.document.close();
+  return true;
+}
+
 type SlideStain = "HE" | "PAS" | "EVG" | "Fe";
 
 interface Slide {
@@ -407,7 +419,8 @@ export function MacroWorkspaceClient({
         )
       );
 
-      setPrintToast(true);
+      const printed = printCassetteLabel(caseId, newLabel, caseData.patient_name);
+      setPrintToast(printed);
       setTimeout(() => setPrintToast(false), 2500);
     } finally {
       setIsAddingBlock(false);
@@ -762,7 +775,7 @@ export function MacroWorkspaceClient({
       {printToast && (
         <div className="fixed bottom-24 left-1/2 z-[110] -translate-x-1/2 flex items-center gap-2 rounded-xl border border-zinc-500 bg-zinc-900 px-6 py-3 text-sm font-medium text-white shadow-xl backdrop-blur-md">
           <Printer className="size-5 animate-pulse text-blue-400" />
-          Printing QR Code...
+          Cassette label sent to the printer
         </div>
       )}
     </div>

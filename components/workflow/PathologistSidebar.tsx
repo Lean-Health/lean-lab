@@ -17,7 +17,7 @@ export function PathologistSidebar() {
     if (lastId) {
       router.push("/diagnosis/" + lastId);
     } else {
-      alert("Nessun caso recente trovato");
+      alert("No recent case found");
     }
   };
 
@@ -38,7 +38,7 @@ export function PathologistSidebar() {
       {/* Middle Actions */}
       <div className="flex flex-1 flex-col items-center justify-center gap-4">
         <Link
-          href="/pathologist/dashboard"
+          href="/diagnosis"
           className={cn(
             "flex h-10 w-10 items-center justify-center rounded-xl text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-900",
             isOnPathologistDashboard &&
