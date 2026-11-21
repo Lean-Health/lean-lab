@@ -187,7 +187,7 @@ export default function DiagnosisIndexPage() {
     return (
       <div
         className={cn(
-          "flex min-h-screen items-center justify-center bg-zinc-950",
+          "flex min-h-full items-center justify-center bg-zinc-950",
           inter.variable
         )}
         style={{ fontFamily: "var(--font-inter), sans-serif" }}
@@ -202,7 +202,7 @@ export default function DiagnosisIndexPage() {
     return (
       <div
         className={cn(
-          "flex min-h-screen flex-col items-center justify-center bg-zinc-950 p-6",
+          "flex min-h-full flex-col items-center justify-center bg-zinc-950 p-6",
           inter.variable
         )}
         style={{ fontFamily: "var(--font-inter), sans-serif" }}
@@ -247,7 +247,7 @@ export default function DiagnosisIndexPage() {
   return (
     <div
       className={cn(
-        "flex min-h-screen flex-col bg-zinc-950",
+        "flex min-h-full flex-col bg-zinc-950",
         inter.variable
       )}
       style={{ fontFamily: "var(--font-inter), sans-serif" }}
@@ -467,11 +467,11 @@ export default function DiagnosisIndexPage() {
                           {c.specimen_type ?? "—"}
                         </p>
                       </div>
-                      <Button
-                        asChild
-                        size="sm"
-                        className="rounded-full bg-blue-600 px-4 font-medium text-white hover:bg-blue-500"
-                      >
+                        <Button
+                          asChild
+                          size="sm"
+                          className="shrink-0 rounded-full bg-blue-600 px-4 font-medium text-white hover:bg-blue-500"
+                        >
                         <Link href={`/diagnosis/${c.id}`}>
                           <ArrowRight className="mr-2 size-4" />
                           Enter Cockpit

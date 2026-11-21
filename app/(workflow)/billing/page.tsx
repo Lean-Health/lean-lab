@@ -196,7 +196,7 @@ export default function BillingPage() {
         </aside>
 
         {/* Right Column - Invoice Preview */}
-        <main className="min-h-0 flex-1 overflow-auto p-8 pb-28 print:overflow-visible print:p-0">
+        <main className="min-h-0 flex-1 overflow-auto p-6 print:overflow-visible print:p-0 sm:p-8">
           {!selectedCase ? (
             <div className="flex h-full min-h-[400px] items-center justify-center">
               <div className="text-center">

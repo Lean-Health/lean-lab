@@ -1,5 +1,4 @@
 import { WorkflowLayoutClient } from "@/components/workflow-layout-client";
-import { RoleBasedSidebar } from "@/components/workflow/RoleBasedSidebar";
 
 export default function WorkflowLayout({
   children,
@@ -7,12 +6,8 @@ export default function WorkflowLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="relative h-screen w-full">
-      <RoleBasedSidebar />
-      <div className="h-full pl-20 print:pl-0">
-        <WorkflowLayoutClient>{children}</WorkflowLayoutClient>
-      </div>
+    <div className="flex h-full min-h-0 w-full flex-col">
+      <WorkflowLayoutClient>{children}</WorkflowLayoutClient>
     </div>
   );
 }
-

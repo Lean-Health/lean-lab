@@ -130,7 +130,7 @@ export default function MicroStationPage() {
   return (
     <div
       className={cn(
-        "flex min-h-screen flex-col bg-zinc-950",
+        "flex min-h-full flex-col bg-zinc-950",
         inter.variable
       )}
       style={{ fontFamily: "var(--font-inter), sans-serif" }}

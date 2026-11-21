@@ -10,6 +10,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { extractDataFromPdf } from "@/app/actions/process-pdf";
 import { scanMedicalRequest } from "@/app/actions/scan-request";
+import { ensureAiAccess } from "@/components/workflow/AiGate";
+import { DEMO_REQUEST_FORMS } from "@/lib/demo-forms";
 import {
   Sheet,
   SheetContent,
@@ -285,84 +287,107 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
     }
   }, [isOpen, existingCase]);
 
-  const handleAiScan = useCallback(
-    async (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-
+  const runScan = useCallback(
+    async (file: File, fallbackUrl?: string) => {
       const lower = file.name.toLowerCase();
       const isPdf = lower.endsWith(".pdf");
       const isImage =
         lower.endsWith(".jpg") ||
         lower.endsWith(".jpeg") ||
         lower.endsWith(".png") ||
-        lower.endsWith(".webp");
+        lower.endsWith(".webp") ||
+        lower.endsWith(".svg");
 
       if (!isPdf && !isImage) {
-        alert("Please select a PDF or image (JPG, PNG, WebP).");
+        alert("Please select a PDF or image (JPG, PNG, WebP, SVG).");
         return;
       }
 
       setScanLoading(true);
       try {
+        let requestHref = fallbackUrl ?? null;
         const path = `uploads/${Date.now()}_${file.name}`;
         const { data: uploadData, error: uploadError } = await supabase.storage
           .from("requests")
           .upload(path, file, { contentType: file.type, upsert: false });
-
-        if (uploadError) {
-          console.error("Storage upload error:", uploadError);
-          alert("Upload failed: " + uploadError.message);
-          return;
+        if (!uploadError && uploadData) {
+          const { data } = supabase.storage.from("requests").getPublicUrl(uploadData.path);
+          requestHref = data.publicUrl;
         }
-
-        const {
-          data: { publicUrl },
-        } = supabase.storage.from("requests").getPublicUrl(uploadData.path);
-        setRequestUrl(publicUrl);
+        if (requestHref) setRequestUrl(requestHref);
 
         const formData = new FormData();
         formData.append("file", file);
-        const extracted = await scanMedicalRequest(formData);
-
-        if (extracted.patient_name) {
-          const parts = extracted.patient_name.trim().split(/\s+/);
-          if (parts.length >= 1 && !name.trim()) setName(parts[0] ?? "");
-          if (parts.length >= 2 && !surname.trim()) {
-            setSurname(parts.slice(1).join(" "));
-          } else if (parts.length === 1 && !surname.trim()) setSurname("");
+        let extracted = await scanMedicalRequest(formData);
+        if (extracted.ai_locked) {
+          await ensureAiAccess();
+          extracted = await scanMedicalRequest(formData);
         }
-        if (extracted.dob && !dob) setDob(extracted.dob);
-        if (extracted.specimen_type && !specimenType) {
+
+        const replace = Boolean(fallbackUrl);
+        if (extracted.patient_name && (replace || !name.trim() || !surname.trim())) {
+          const parts = extracted.patient_name.trim().split(/\s+/);
+          if (parts.length >= 1 && (replace || !name.trim())) setName(parts[0] ?? "");
+          if (parts.length >= 2 && (replace || !surname.trim())) {
+            setSurname(parts.slice(1).join(" "));
+          }
+        }
+        if (extracted.dob && (replace || !dob)) setDob(extracted.dob);
+        if (extracted.specimen_type && (replace || !specimenType)) {
           setSpecimenType(specimenChoice(extracted.specimen_type));
         }
         if (extracted.clinical_notes) setClinicalNotes(extracted.clinical_notes);
-        if (extracted.doctor_name && !referringDoctor.trim()) {
+        if (extracted.doctor_name && (replace || !referringDoctor.trim())) {
           setReferringDoctor(extracted.doctor_name);
         }
 
         setScanToast(true);
         setTimeout(() => setScanToast(false), 3000);
       } catch (err) {
-        console.error("AI scan error:", err);
         const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes("cancelled")) return;
+        console.error("AI scan error:", err);
         const isQuota =
           msg === "AI_QUOTA_EXCEEDED" ||
           msg.includes("429") ||
           msg.toLowerCase().includes("quota") ||
           msg.toLowerCase().includes("resource exhausted");
         if (isQuota) {
-          setErrorToast("⚠️ AI is busy (Quota Limit). Please wait 1 minute.");
+          setErrorToast("AI is busy. Please wait a minute.");
           setTimeout(() => setErrorToast(null), 5000);
         } else {
-          alert(err instanceof Error ? err.message : "AI scan failed.");
+          alert(err instanceof Error ? err.message : "The request could not be read.");
         }
       } finally {
         setScanLoading(false);
-        e.target.value = "";
       }
     },
     [name, surname, dob, specimenType, referringDoctor]
+  );
+
+  const handleAiScan = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      await runScan(file);
+    },
+    [runScan]
+  );
+
+  const openDemoForm = useCallback(
+    async (href: string) => {
+      const response = await fetch(href);
+      if (!response.ok) {
+        alert("The synthetic form could not be opened.");
+        return;
+      }
+      const blob = await response.blob();
+      const filename = href.split("/").pop() || "request.pdf";
+      const type = filename.endsWith(".svg") ? "image/svg+xml" : blob.type || "application/pdf";
+      await runScan(new File([blob], filename, { type }), href);
+    },
+    [runScan]
   );
 
   const handlePdfUpload = useCallback(
@@ -619,6 +644,32 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
               </label>
             </section>
 
+            <section className="space-y-3">
+              <div>
+                <h3 className="text-sm font-semibold uppercase tracking-wider text-zinc-400">
+                  Sample requests
+                </h3>
+                <p className="mt-1 text-xs text-zinc-500">Fills the form. No model call.</p>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {DEMO_REQUEST_FORMS.map((form) => (
+                  <button
+                    key={form.id}
+                    type="button"
+                    disabled={scanLoading}
+                    onClick={() => void openDemoForm(form.href)}
+                    className="flex min-h-[88px] flex-col justify-between rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-3 text-left transition-colors hover:border-blue-500 hover:bg-zinc-800 disabled:opacity-50"
+                  >
+                    <span className="text-[11px] font-medium uppercase tracking-wider text-blue-300">
+                      {form.kind === "typed" ? "Typed" : form.kind === "handwritten" ? "Handwritten" : "Photograph"}
+                    </span>
+                    <span className="mt-2 block text-sm font-medium leading-snug text-zinc-100">{form.specimen}</span>
+                    <span className="mt-1 block text-xs text-zinc-400">{form.patient}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+
             {/* AI Scan - hidden when AI_PROVIDER is none */}
             {aiEnabled && (
               <section className="space-y-2">
@@ -635,11 +686,11 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
                     )}
                   </span>
                   <span className="text-xs text-zinc-500">
-                    PDF or Image (JPG, PNG, WebP)
+                    PDF, photo or SVG
                   </span>
                   <Input
                     type="file"
-                    accept=".pdf,.jpg,.jpeg,.png,.webp"
+                    accept=".pdf,.jpg,.jpeg,.png,.webp,.svg"
                     onChange={handleAiScan}
                     disabled={scanLoading}
                     className="hidden"
@@ -656,12 +707,12 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
             {/* PDF Import (regex fallback) */}
             <section className="space-y-2">
               <Label className="text-zinc-400">
-                Import Request (PDF)
+                Typed PDF, without AI
               </Label>
-              <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-zinc-700 bg-zinc-900/50 py-4 transition-colors hover:border-zinc-600 hover:bg-zinc-900">
-                <Upload className="size-6 text-zinc-500" />
+              <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-zinc-700 bg-zinc-900/40 py-3 transition-colors hover:border-zinc-600 hover:bg-zinc-900">
+                <Upload className="size-5 text-zinc-500" />
                 <span className="text-xs text-zinc-400">
-                  {pdfLoading ? "Processing..." : "PDF (regex extraction)"}
+                  {pdfLoading ? "Reading..." : "Choose a PDF"}
                 </span>
                 <Input
                   type="file"

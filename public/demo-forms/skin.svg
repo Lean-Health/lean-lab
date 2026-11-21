@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="1280" viewBox="0 0 980 1280">
+  <rect width="980" height="1280" fill="#b7a894"/>
+  <g transform="translate(150 90) rotate(-8)">
+    <rect x="8" y="10" width="640" height="900" fill="#000" opacity="0.18"/>
+    <rect width="640" height="900" fill="#f7f4ef" stroke="#d6d3d1"/>
+    <text x="36" y="42" font-family="Georgia, serif" font-size="28" fill="#d6d3d1" transform="rotate(18 180 420)">SYNTHETIC – DEMO</text>
+    <text x="36" y="78" font-family="Georgia, serif" font-size="18" fill="#1c1917">SYNTHETIC – DEMO</text>
+<text x="36" y="114" font-family="Georgia, serif" font-size="18" fill="#1c1917">Lean Lab referral</text>
+<text x="36" y="150" font-family="Georgia, serif" font-size="18" fill="#1c1917">Kind: photo</text>
+<text x="36" y="186" font-family="Georgia, serif" font-size="18" fill="#1c1917">Patient name: Lena Hoffmann</text>
+<text x="36" y="222" font-family="Georgia, serif" font-size="18" fill="#1c1917">Date of birth: 22/06/1985</text>
+<text x="36" y="258" font-family="Georgia, serif" font-size="18" fill="#1c1917">Prescriber: Dr. Sara Conti</text>
+<text x="36" y="294" font-family="Georgia, serif" font-size="18" fill="#1c1917">Specimen type: Skin excision</text>
+<text x="36" y="330" font-family="Georgia, serif" font-size="18" fill="#1c1917">Clinical notes: Pigmented lesion, left shoulder, 8 mm, query melanoma.</text>
+  </g>
+</svg>

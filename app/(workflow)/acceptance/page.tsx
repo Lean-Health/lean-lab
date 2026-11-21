@@ -186,52 +186,56 @@ export default function AcceptanceStationPage() {
   return (
     <div
       className={cn(
-        "flex min-h-screen flex-col bg-zinc-950",
+        "flex min-h-full flex-col bg-zinc-950",
         inter.variable
       )}
       style={{ fontFamily: "var(--font-inter), sans-serif" }}
     >
       {/* Fixed Header - Glassmorphism */}
-      <header className="sticky top-0 z-40 flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/80 bg-zinc-950/80 px-6 py-4 backdrop-blur-md">
-        <h1 className="text-xl font-bold tracking-tight text-zinc-50">
-          Accessioning
-        </h1>
-        <div className="flex flex-wrap items-center justify-end gap-3">
+      <header className="sticky top-0 z-40 border-b border-zinc-800/80 bg-zinc-950/90 px-5 py-4 backdrop-blur-md">
+        <div className="flex items-center justify-between gap-3">
+          <h1 className="text-xl font-bold tracking-tight text-zinc-50">
+            Accessioning
+          </h1>
+          <Button
+            onClick={openForNew}
+            className="h-10 shrink-0 rounded-full bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-500"
+          >
+            <Plus className="mr-2 size-4" />
+            New Case
+          </Button>
+        </div>
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
           <input
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Name, case or specimen"
             aria-label="Search accessioned cases"
-            className="h-10 w-56 rounded-full border border-zinc-700 bg-zinc-900 px-4 text-sm text-zinc-100 placeholder:text-zinc-500"
+            className="h-10 w-full rounded-full border border-zinc-700 bg-zinc-900 px-4 text-sm text-zinc-100 placeholder:text-zinc-500 sm:max-w-xs"
           />
-          {(["today", "week", "all"] as const).map((value) => (
-            <Button
-              key={value}
-              type="button"
-              variant="outline"
-              aria-pressed={windowFilter === value}
-              onClick={() => setWindowFilter(value)}
-              className={cn(
-                "rounded-full border-zinc-700 bg-transparent text-zinc-200 hover:bg-zinc-800",
-                windowFilter === value && "border-blue-500 bg-blue-600/20 text-white"
-              )}
-            >
-              {value === "today" ? "Today" : value === "week" ? "This week" : "All"}
-            </Button>
-          ))}
-        <Button
-          onClick={openForNew}
-          className="rounded-full bg-blue-600 px-6 py-5 text-base font-semibold text-white shadow-lg shadow-blue-600/30 transition-all hover:bg-blue-500 hover:shadow-blue-600/40"
-        >
-          <Plus className="mr-2 size-5" />
-          New Case (+)
-        </Button>
+          <div className="grid grid-cols-3 gap-2 sm:flex">
+            {(["today", "week", "all"] as const).map((value) => (
+              <Button
+                key={value}
+                type="button"
+                variant="outline"
+                aria-pressed={windowFilter === value}
+                onClick={() => setWindowFilter(value)}
+                className={cn(
+                  "h-10 rounded-full border-zinc-700 bg-transparent text-zinc-200 hover:bg-zinc-800",
+                  windowFilter === value && "border-blue-500 bg-blue-600/20 text-white"
+                )}
+              >
+                {value === "today" ? "Today" : value === "week" ? "This week" : "All"}
+              </Button>
+            ))}
+          </div>
         </div>
       </header>
 
-      {/* Main Content - pb-32 for bottom dock clearance, full width */}
-      <main className="flex-1 min-w-0 overflow-auto px-6 py-6 pb-32">
+      {/* Case list */}
+      <main className="min-w-0 flex-1 overflow-auto px-6 py-6">
         <div className="w-full pr-4">
           {!loading && (
             <div className="mb-4 flex flex-wrap gap-2" aria-label={`Cases ${windowLabel}`}>

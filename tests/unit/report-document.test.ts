@@ -61,6 +61,6 @@ describe("demo request forms", () => {
   it("picks a synthetic form from the specimen type", () => {
     expect(demoRequestUrl("Breast core biopsy")).toBe("/demo-forms/breast.pdf");
     expect(demoRequestUrl("Colon polyp")).toBe("/demo-forms/colon.pdf");
-    expect(demoRequestUrl("Skin excision")).toBe("/demo-forms/skin.pdf");
+    expect(demoRequestUrl("Skin excision")).toBe("/demo-forms/skin.svg");
   });
 });

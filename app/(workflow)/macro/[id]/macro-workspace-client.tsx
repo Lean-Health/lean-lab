@@ -21,6 +21,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
 import { refineMacroDescriptionAction } from "@/app/actions/ai-polish";
+import { ensureAiAccess } from "@/components/workflow/AiGate";
 import { isAiEnabled } from "@/core/ai/provider";
 import { organOf } from "@/core/domain/foundation";
 import { TextBlockPicker } from "@/components/workflow/TextBlockPicker";
@@ -276,6 +277,7 @@ export function MacroWorkspaceClient({
     if (!macroscopicDescription.trim()) return;
     setIsPolishing(true);
     try {
+      await ensureAiAccess();
       const result = await refineMacroDescriptionAction(macroscopicDescription);
       setOriginalText(macroscopicDescription);
       setSuggestedText(result);

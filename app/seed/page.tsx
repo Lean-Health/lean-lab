@@ -158,7 +158,7 @@ export default function SeedPage() {
   return (
     <div
       className={cn(
-        "flex min-h-screen flex-col items-center justify-center bg-zinc-950 p-6",
+        "flex min-h-full flex-col items-center justify-center bg-zinc-950 p-6",
         inter.variable
       )}
       style={{ fontFamily: "var(--font-inter), sans-serif" }}

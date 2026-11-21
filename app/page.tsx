@@ -127,7 +127,7 @@ export default function LandingPage() {
   }, [search]);
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-start bg-zinc-950 pt-[15vh]">
+    <div className="flex min-h-full flex-col items-center justify-start bg-zinc-950 pt-[15vh]">
       <div className="mx-auto w-full max-w-2xl px-6">
         {/* Header */}
         <div className="mb-12 text-center">

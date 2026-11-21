@@ -27,6 +27,7 @@ import { organOf } from "@/core/domain/foundation";
 import { buildReportDocument, type ReportDocument, type ReportSignature } from "@/core/domain/report-document";
 import { CaseHistory } from "@/components/workflow/CaseHistory";
 import { TextBlockPicker } from "@/components/workflow/TextBlockPicker";
+import { ensureAiAccess } from "@/components/workflow/AiGate";
 
 interface Slide {
   id: string;
@@ -406,6 +407,7 @@ export function DiagnosisClient({
     setPolishTarget(field);
     setIsPolishing(true);
     try {
+      await ensureAiAccess();
       const result = await polishTextAction(source);
       if (field === "macro") setMacroText(result);
       else if (field === "immuno") setImmunoText(result);
@@ -773,8 +775,8 @@ export function DiagnosisClient({
     diagnosisText !== lastSavedRef.current.diagnosis;
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-zinc-950 font-sans text-zinc-100">
-      <header className="flex h-16 shrink-0 items-center justify-between gap-6 border-b border-zinc-800/80 bg-zinc-950/90 px-6 backdrop-blur-md">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-zinc-950 font-sans text-zinc-100">
+      <header className="flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-3 border-b border-zinc-800/80 bg-zinc-950/90 px-5 py-3 backdrop-blur-md">
         <div className="min-w-0 shrink-0">
           <h1 className="truncate text-xl font-semibold text-zinc-50">
             {caseData.patient_name}
@@ -794,7 +796,7 @@ export function DiagnosisClient({
             disabled={isSaving}
             title={hasUnsavedChanges ? "Save (unsaved changes)" : "Save"}
             className={cn(
-              "relative flex size-10 items-center justify-center rounded-xl text-zinc-300 transition-all hover:bg-zinc-800 hover:text-white",
+              "relative flex size-10 shrink-0 items-center justify-center rounded-xl text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white",
               hasUnsavedChanges && "text-blue-300"
             )}
           >
@@ -1001,7 +1003,7 @@ export function DiagnosisClient({
           ref={editorPanelRef}
           className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-zinc-950 p-6"
         >
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-900 p-8 pb-28 shadow-sm">
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-900 p-5 shadow-sm sm:p-8">
             <div className="flex flex-col gap-6">
               <div className="flex items-center justify-between gap-3">
                 <div>
@@ -1015,7 +1017,7 @@ export function DiagnosisClient({
                 <button
                   type="button"
                   onClick={() => setSignModalOpen(true)}
-                  className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500"
+                  className="shrink-0 whitespace-nowrap rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500"
                 >
                   Preview report
                 </button>
@@ -1320,10 +1322,10 @@ export function DiagnosisClient({
 
       {/* Request Extra Test Modal */}
       {requestStainsOpen && requestStainsBlock && (
-        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-sm rounded-2xl border border-zinc-200 bg-white p-6 shadow-xl">
-            <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-lg font-semibold text-zinc-900">
+        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-zinc-700 bg-zinc-950 p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h3 className="text-lg font-semibold text-zinc-50">
                 {requestFamily === "IHC" ? "Request IHC" : requestFamily === "MOLECULAR" ? "Request Molecular" : "Request Extra Test"}
               </h3>
               <button
@@ -1333,31 +1335,32 @@ export function DiagnosisClient({
                   setRequestStainsBlock(null);
                   setRequestStainsSelected(null);
                 }}
-                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600"
+                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                aria-label="Close"
               >
                 <X className="size-5" />
               </button>
             </div>
-            <p className="mb-2 text-sm text-zinc-500">
-              Block <span className="font-mono font-medium text-zinc-700">{requestStainsBlock.label}</span>
+            <p className="mb-2 text-sm text-zinc-400">
+              Block <span className="font-mono font-medium text-zinc-100">{requestStainsBlock.label}</span>
             </p>
-            <p className="mb-4 text-sm text-zinc-500">
-              Select a stain type. The case will be sent to Micro for processing.
+            <p className="mb-4 text-sm text-zinc-400">
+              Choose the stain. The case goes to the lab with a pending slide.
             </p>
             <div className="mb-6 space-y-2">
               {stainsForRequest(requestFamily).map(({ displayLabel }) => (
                 <label
                   key={displayLabel}
-                  className="flex cursor-pointer items-center gap-3 rounded-lg border border-zinc-200 px-4 py-3 transition-colors hover:bg-zinc-50"
+                  className="flex cursor-pointer items-center gap-3 rounded-xl border border-zinc-700 px-4 py-3 transition-colors hover:bg-zinc-900"
                 >
                   <input
                     type="radio"
                     name="extraStain"
                     checked={requestStainsSelected === displayLabel}
                     onChange={() => setRequestStainsSelected(displayLabel)}
-                    className="size-4 border-zinc-300"
+                    className="size-4 border-zinc-500"
                   />
-                  <span className="font-medium text-zinc-800">{displayLabel}</span>
+                  <span className="font-medium text-zinc-100">{displayLabel}</span>
                 </label>
               ))}
             </div>
@@ -1369,7 +1372,7 @@ export function DiagnosisClient({
                   setRequestStainsBlock(null);
                   setRequestStainsSelected(null);
                 }}
-                className="flex-1 rounded-xl border border-zinc-300 px-4 py-2.5 text-sm font-medium text-zinc-600 hover:bg-zinc-50"
+                className="flex-1 rounded-xl border border-zinc-700 px-4 py-2.5 text-sm font-medium text-zinc-300 hover:bg-zinc-900"
               >
                 Cancel
               </button>
@@ -1388,21 +1391,21 @@ export function DiagnosisClient({
 
       {/* Sign & Finalize Report Preview Modal */}
       {signModalOpen && (
-        <div className="fixed inset-0 z-[125] flex items-center justify-center bg-black/60 p-4">
-          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
-            {/* Modal Header */}
-            <div className="shrink-0 border-b border-zinc-200 bg-zinc-50 px-6 py-4">
-              <h3 className="text-lg font-semibold text-zinc-900">
-                Report Preview
+        <div className="fixed inset-0 z-[125] flex items-center justify-center bg-black/70 p-4">
+          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-950 shadow-2xl">
+            <div className="shrink-0 border-b border-zinc-800 px-6 py-4">
+              <h3 className="text-lg font-semibold text-zinc-50">
+                Report preview
               </h3>
+              <p className="mt-1 text-sm text-zinc-400">The page below is what the clinician receives.</p>
             </div>
 
             {/* Document Content - Formal Medical Paper Style */}
-            <div className="flex-1 overflow-auto p-8 font-sans text-black">
+            <div className="flex-1 overflow-auto bg-zinc-900 p-4 font-sans text-black sm:p-6">
               {(() => {
                 const report = currentReport();
                 return (
-                  <div className="mx-auto max-w-2xl">
+                  <div className="mx-auto max-w-2xl rounded-lg bg-white p-8 shadow-lg">
                     <h1 className="mb-6 text-center text-2xl font-bold tracking-tight">
                       {report.title}
                     </h1>
@@ -1437,11 +1440,11 @@ export function DiagnosisClient({
             </div>
 
             {/* Modal Footer */}
-            <div className="shrink-0 flex gap-3 border-t border-zinc-200 bg-zinc-50 px-6 py-4">
+            <div className="flex shrink-0 gap-3 border-t border-zinc-800 bg-zinc-950 px-6 py-4">
               <button
                 type="button"
                 onClick={() => setSignModalOpen(false)}
-                className="flex-1 rounded-xl border border-zinc-300 px-4 py-2.5 text-sm font-medium text-zinc-600 hover:bg-zinc-100"
+                className="flex-1 rounded-xl border border-zinc-700 px-4 py-2.5 text-sm font-medium text-zinc-300 hover:bg-zinc-900"
               >
                 Cancel
               </button>

@@ -48,7 +48,7 @@ function LoginForm() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-zinc-950 px-4 text-zinc-100">
+    <main className="flex min-h-full items-center justify-center bg-zinc-950 px-4 text-zinc-100">
       <form onSubmit={submit} className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900 p-8">
         <p className="text-xs uppercase tracking-wider text-zinc-500">Synthetic laboratory</p>
         <h1 className="mt-2 text-2xl font-semibold">Sign in</h1>

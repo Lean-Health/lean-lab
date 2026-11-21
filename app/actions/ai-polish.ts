@@ -2,10 +2,12 @@
 
 import OpenAI from "openai";
 import { geminiApiKey } from "@/core/ai/gemini-secret";
+import { requireAiDemo } from "@/core/ai/demo-access";
 import { assertAiHost, isAiEnabled } from "@/core/ai/provider";
 
 export async function polishTextAction(text: string) {
   if (!isAiEnabled()) return text;
+  await requireAiDemo();
 
   assertAiHost("api.openai.com");
   const apiKey = process.env.OPENAI_API_KEY;
@@ -84,6 +86,7 @@ async function refineWithOpenAI(text: string): Promise<string> {
 export async function refineMacroDescriptionAction(text: string) {
   if (!isAiEnabled()) return text;
   if (!text || text.trim().length < 3) return text;
+  await requireAiDemo();
 
   const googleKey = geminiApiKey();
   const prompt = `Detect the language of the provided text. Refine it as a professional pathologist in that SAME language. Fix medical terms and flow. Return only the refined text.

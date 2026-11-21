@@ -353,7 +353,7 @@ export function CoordinatorContent() {
   return (
     <div
       className={cn(
-        "flex min-h-screen flex-col bg-zinc-950",
+        "flex min-h-full flex-col bg-zinc-950",
         inter.variable
       )}
       style={{ fontFamily: "var(--font-inter), sans-serif" }}
@@ -384,7 +384,7 @@ export function CoordinatorContent() {
         <main className="min-w-0 flex-1 overflow-auto px-6 py-8 xl:px-8 xl:py-10">
           <div className="mx-auto max-w-4xl space-y-10">
             {/* KPI Ribbon */}
-            <section className="grid grid-cols-1 gap-6 sm:grid-cols-3">
+            <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 min-[1100px]:grid-cols-3">
               <div
                 className={cn(
                   statCardBase,
@@ -689,7 +689,7 @@ export function CoordinatorContent() {
               </div>
 
               {/* KPI Cards */}
-              <section className="grid grid-cols-1 gap-6 sm:grid-cols-3">
+              <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 min-[1100px]:grid-cols-3">
                 <div className={cn(statCardBase, "flex flex-col gap-2 border-emerald-500/20 bg-emerald-500/5")}>
                   <span className="text-xs font-medium uppercase tracking-wider text-emerald-400">
                     Average Age of Open Cases
