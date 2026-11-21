@@ -126,7 +126,10 @@ export default function DiagnosisIndexPage() {
   }, [currentName]);
 
   useEffect(() => {
-    loadPathologists();
+    const first = window.setTimeout(() => {
+      void loadPathologists();
+    }, 0);
+    return () => window.clearTimeout(first);
   }, [loadPathologists]);
 
   useEffect(() => {
@@ -141,9 +144,14 @@ export default function DiagnosisIndexPage() {
 
   useEffect(() => {
     if (!currentName) return;
-    loadCases();
+    const first = window.setTimeout(() => {
+      void loadCases();
+    }, 0);
     const timer = setInterval(() => loadCases(true), 2000);
-    return () => clearInterval(timer);
+    return () => {
+      window.clearTimeout(first);
+      clearInterval(timer);
+    };
   }, [currentName, loadCases]);
 
   const isUrgent = (c: CaseRow) => isCaseUrgent(c);

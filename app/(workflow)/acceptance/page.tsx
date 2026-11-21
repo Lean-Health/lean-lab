@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Plus, Pencil, AlertTriangle, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,7 +16,12 @@ import { cn } from "@/lib/utils";
 import { DueMark } from "@/components/workflow/DueMark";
 import { supabase } from "@/lib/supabase";
 import { NewCaseSheet } from "@/components/workflow/NewCaseSheet";
-import { isReceivedToday } from "@/core/domain/demo-flow";
+import {
+  accessionStatusCounts,
+  isInAccessionWindow,
+  matchesAccessionSearch,
+  type AccessionWindow,
+} from "@/core/domain/demo-flow";
 import { Inter } from "next/font/google";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
@@ -101,7 +106,8 @@ export default function AcceptanceStationPage() {
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
-  const [todayOnly, setTodayOnly] = useState(true);
+  const [windowFilter, setWindowFilter] = useState<AccessionWindow>("today");
+  const [query, setQuery] = useState("");
   const [editingCase, setEditingCase] = useState<CaseWithSpecimens | null>(null);
 
   const loadCases = async () => {
@@ -121,7 +127,10 @@ export default function AcceptanceStationPage() {
   };
 
   useEffect(() => {
-    loadCases();
+    const timer = window.setTimeout(() => {
+      void loadCases();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const handleSave = () => {
@@ -146,7 +155,17 @@ export default function AcceptanceStationPage() {
     setEditingCase(null);
   };
 
-  const visibleCases = cases.filter((c) => !todayOnly || isReceivedToday(c.created_at, new Date()));
+  const visibleCases = useMemo(
+    () =>
+      cases.filter(
+        (c) =>
+          isInAccessionWindow(c.created_at, windowFilter, new Date()) &&
+          matchesAccessionSearch(c, query)
+      ),
+    [cases, query, windowFilter]
+  );
+  const statusCounts = useMemo(() => accessionStatusCounts(visibleCases), [visibleCases]);
+  const windowLabel = windowFilter === "today" ? "today" : windowFilter === "week" ? "this week" : "the archive";
 
   const handleDeleteCase = async (caseId: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -173,19 +192,34 @@ export default function AcceptanceStationPage() {
       style={{ fontFamily: "var(--font-inter), sans-serif" }}
     >
       {/* Fixed Header - Glassmorphism */}
-      <header className="sticky top-0 z-40 flex items-center justify-between border-b border-zinc-800/80 bg-zinc-950/80 px-6 py-4 backdrop-blur-md">
+      <header className="sticky top-0 z-40 flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/80 bg-zinc-950/80 px-6 py-4 backdrop-blur-md">
         <h1 className="text-xl font-bold tracking-tight text-zinc-50">
           Accessioning
         </h1>
-        <div className="flex items-center gap-3">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => setTodayOnly((value) => !value)}
-            className="rounded-full border-zinc-700 bg-transparent text-zinc-200 hover:bg-zinc-800"
-          >
-            {todayOnly ? "Today" : "All cases"}
-          </Button>
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Name, case or specimen"
+            aria-label="Search accessioned cases"
+            className="h-10 w-56 rounded-full border border-zinc-700 bg-zinc-900 px-4 text-sm text-zinc-100 placeholder:text-zinc-500"
+          />
+          {(["today", "week", "all"] as const).map((value) => (
+            <Button
+              key={value}
+              type="button"
+              variant="outline"
+              aria-pressed={windowFilter === value}
+              onClick={() => setWindowFilter(value)}
+              className={cn(
+                "rounded-full border-zinc-700 bg-transparent text-zinc-200 hover:bg-zinc-800",
+                windowFilter === value && "border-blue-500 bg-blue-600/20 text-white"
+              )}
+            >
+              {value === "today" ? "Today" : value === "week" ? "This week" : "All"}
+            </Button>
+          ))}
         <Button
           onClick={openForNew}
           className="rounded-full bg-blue-600 px-6 py-5 text-base font-semibold text-white shadow-lg shadow-blue-600/30 transition-all hover:bg-blue-500 hover:shadow-blue-600/40"
@@ -199,6 +233,24 @@ export default function AcceptanceStationPage() {
       {/* Main Content - pb-32 for bottom dock clearance, full width */}
       <main className="flex-1 min-w-0 overflow-auto px-6 py-6 pb-32">
         <div className="w-full pr-4">
+          {!loading && (
+            <div className="mb-4 flex flex-wrap gap-2" aria-label={`Cases ${windowLabel}`}>
+              {statusCounts.length === 0 ? (
+                <span className="rounded-full border border-zinc-800 px-3 py-1 text-xs text-zinc-500">
+                  0 cases {windowLabel}
+                </span>
+              ) : (
+                statusCounts.map((row) => (
+                  <span
+                    key={row.status}
+                    className="rounded-full border border-zinc-700 bg-zinc-900 px-3 py-1 text-xs text-zinc-300"
+                  >
+                    {getStatusLabel(row.status as CaseStatus)} {row.count}
+                  </span>
+                ))
+              )}
+            </div>
+          )}
           {loading ? (
             <div className="flex items-center justify-center py-24">
               <p className="text-sm text-zinc-500">Loading cases...</p>
@@ -206,9 +258,11 @@ export default function AcceptanceStationPage() {
           ) : visibleCases.length === 0 ? (
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/30 py-24 text-center">
               <p className="text-zinc-500">
-                {todayOnly
-                  ? "No cases registered today. Switch to All cases, or register a new one."
-                  : "No cases found. Click \"New Case (+)\" to start."}
+                {query.trim()
+                  ? `No cases match “${query.trim()}” for ${windowLabel}.`
+                  : windowFilter === "all"
+                    ? "No cases found. Click \"New Case (+)\" to start."
+                    : `No cases registered ${windowLabel}. Switch window, or register a new one.`}
               </p>
             </div>
           ) : (

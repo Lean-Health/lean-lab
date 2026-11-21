@@ -256,4 +256,31 @@ describe("phase 2 foundations", () => {
     expect(insertTextBlock("Already written.", "Tubular adenoma.")).toBe("Already written.\n\nTubular adenoma.");
     expect(insertTextBlock("Tubular adenoma.", "Tubular adenoma.")).toBe("Tubular adenoma.");
   });
+
+  it("keeps a personal phrase visible only to the pathologist who saved it", () => {
+    const db = emptyLocalDatabase();
+    ensureFoundation(db, now);
+    const maya: Actor = { id: "maya.berg@lab.local", role: "pathologist", name: "Dr. Maya Berg" };
+    const saved = applyFoundation(db, {
+      action: "saveTextBlock",
+      personal: true,
+      organ: "gi",
+      section: "diagnosis",
+      title: "Ada colon",
+      body: "No dysplasia.",
+    }, pathologist, now);
+    expect(saved.ok).toBe(true);
+    const empty = applyFoundation(db, {
+      action: "saveTextBlock",
+      personal: true,
+      title: "Blank",
+      body: "   ",
+    }, pathologist, now);
+    expect(empty.ok).toBe(false);
+    const adaBlocks = foundationView(db, "blocks", new URLSearchParams({ organ: "gi" }), pathologist, now) as { title: string }[];
+    const mayaBlocks = foundationView(db, "blocks", new URLSearchParams({ organ: "gi" }), maya, now) as { title: string }[];
+    expect(adaBlocks.map((row) => row.title)).toEqual(expect.arrayContaining(["Colon polyp", "Ada colon"]));
+    expect(mayaBlocks.map((row) => row.title)).toContain("Colon polyp");
+    expect(mayaBlocks.map((row) => row.title)).not.toContain("Ada colon");
+  });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useRef } from "react";
+import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import {
   Mic,
@@ -22,7 +22,7 @@ import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
 import { polishTextAction } from "@/app/actions/ai-polish";
 import { isAiEnabled } from "@/core/ai/provider";
-import { labRequestSlide, reportSigner } from "@/core/domain/demo-flow";
+import { reportSigner, stainsForRequest } from "@/core/domain/demo-flow";
 import { organOf } from "@/core/domain/foundation";
 import { buildReportDocument, type ReportDocument, type ReportSignature } from "@/core/domain/report-document";
 import { CaseHistory } from "@/components/workflow/CaseHistory";
@@ -178,15 +178,7 @@ export function DiagnosisClient({
   const [signModalSubmitting, setSignModalSubmitting] = useState(false);
   const [immunoExpanded, setImmunoExpanded] = useState(!!(caseData.immuno_text ?? "").trim());
   const [molecularExpanded, setMolecularExpanded] = useState(!!(caseData.molecular_text ?? "").trim());
-  const [requestLabSubmitting, setRequestLabSubmitting] = useState(false);
-
-  const EXTRA_STAIN_OPTIONS = [
-    { stainType: "IHC", labelSuffix: "IHC-HER2", displayLabel: "IHC - HER2" },
-    { stainType: "IHC", labelSuffix: "IHC-Ki67", displayLabel: "IHC - Ki67" },
-    { stainType: "MOLECULAR", labelSuffix: "MOLECULAR", displayLabel: "Molecular" },
-    { stainType: "PAS", labelSuffix: "PAS", displayLabel: "PAS" },
-    { stainType: "SPECIAL_STAIN", labelSuffix: "SPECIAL_STAIN", displayLabel: "Special Stain" },
-  ] as const;
+  const [requestFamily, setRequestFamily] = useState<"IHC" | "MOLECULAR" | "any">("any");
 
   const allSlides = useMemo(() => {
     return (
@@ -284,7 +276,7 @@ export function DiagnosisClient({
     }
   }, [slideStripItems, selectedSlideId]);
 
-  const saveAllFields = async () => {
+  const saveAllFields = useCallback(async () => {
     const { error } = await supabase
       .from("cases")
       .update({
@@ -312,25 +304,18 @@ export function DiagnosisClient({
       diagnosis: diagnosisText,
     };
     setLastSavedAt(Date.now());
-  };
+  }, [caseId, clinicalText, diagnosisText, immunoText, macroText, molecularText]);
 
   useEffect(() => {
     if (saveRef.current) clearTimeout(saveRef.current);
     saveRef.current = setTimeout(() => {
-      saveAllFields();
+      void saveAllFields();
       saveRef.current = null;
     }, DEBOUNCE_MS);
     return () => {
       if (saveRef.current) clearTimeout(saveRef.current);
     };
-  }, [
-    clinicalText,
-    macroText,
-    immunoText,
-    molecularText,
-    diagnosisText,
-    caseId,
-  ]);
+  }, [saveAllFields]);
 
   useEffect(() => {
     return () => {
@@ -441,6 +426,7 @@ export function DiagnosisClient({
   };
 
   const handleOpenRequestExtraTest = (blockId: string, blockLabel: string) => {
+    setRequestFamily("any");
     setRequestStainsBlock({ id: blockId, label: blockLabel });
     setRequestStainsSelected(null);
     setRequestStainsOpen(true);
@@ -456,56 +442,17 @@ export function DiagnosisClient({
       setTimeout(() => setToast(null), 4000);
       return;
     }
-    const marker = kind === "IHC" ? "IHC" : "Molecular panel";
-    if (!(await confirmFixation(marker))) return;
-
-    const stain = labRequestSlide(kind, block.label);
-
-    setRequestLabSubmitting(true);
-    const { error: slideError } = await supabase.from("slides").insert({
-      block_id: block.id,
-      stain_type: stain.stainType,
-      label: stain.label,
-      status: "pending",
-    });
-    if (slideError) {
-      setRequestLabSubmitting(false);
-      setToast({ message: slideError.message ?? "Could not create the lab request", type: "error" });
-      setTimeout(() => setToast(null), 4000);
-      return;
-    }
-
-    const { error } = await supabase
-      .from("cases")
-      .update({ status: "processing" })
-      .eq("id", caseId);
-
-    await fetch("/api/foundation", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        action: "createOrder",
-        caseId,
-        blockId: block.id,
-        orderType: kind,
-        marker,
-        section: kind === "IHC" ? "ihc" : "molecular",
-      }),
-    });
-
-    setRequestLabSubmitting(false);
-    if (error) {
-      setToast({ message: error.message ?? "The slide was created, but the case status did not update", type: "error" });
-      setTimeout(() => setToast(null), 4000);
-      return;
-    }
-    setToast({ message: `${stain.name} requested. The lab can see the new slide.`, type: "success" });
-    setTimeout(() => router.push("/diagnosis"), 1500);
+    const choices = stainsForRequest(kind);
+    if (!(await confirmFixation(choices[0]?.displayLabel ?? kind))) return;
+    setRequestFamily(kind);
+    setRequestStainsBlock({ id: block.id, label: block.label ?? "A1" });
+    setRequestStainsSelected(choices[0]?.displayLabel ?? null);
+    setRequestStainsOpen(true);
   };
 
   const handleRequestExtraTestSubmit = async () => {
     if (!requestStainsBlock || !requestStainsSelected) return;
-    const option = EXTRA_STAIN_OPTIONS.find((o) => o.displayLabel === requestStainsSelected);
+    const option = stainsForRequest("any").find((o) => o.displayLabel === requestStainsSelected);
     if (!option) return;
     if (!(await confirmFixation(option.displayLabel))) return;
 
@@ -542,7 +489,7 @@ export function DiagnosisClient({
       return;
     }
     const section = option.stainType === "MOLECULAR" ? "molecular" : option.stainType === "IHC" ? "ihc" : "histology";
-    await fetch("/api/foundation", {
+    const orderResponse = await fetch("/api/foundation", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -554,6 +501,11 @@ export function DiagnosisClient({
         section,
       }),
     });
+    if (!orderResponse.ok) {
+      setToast({ message: "The slide is pending, but the lab order was not recorded.", type: "error" });
+      setTimeout(() => setToast(null), 4000);
+      return;
+    }
     setToast({ message: "Request sent to Micro. Case is now processing.", type: "success" });
     setTimeout(() => router.push("/diagnosis"), 1500);
   };
@@ -833,6 +785,9 @@ export function DiagnosisClient({
 
         {/* Right: Actions */}
         <div className="flex shrink-0 items-center gap-2">
+          {lastSavedAt && !hasUnsavedChanges && (
+            <span className="text-xs text-zinc-500">Saved</span>
+          )}
           <button
             type="button"
             onClick={handleSaveNow}
@@ -1019,12 +974,15 @@ export function DiagnosisClient({
                     {selectedSlide?.label ?? "Slide"}
                   </h3>
                   {selectedSlide && selectedSlide.status !== "pending" ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={selectedSlide.thumbUrl}
-                      alt={selectedSlide.label ?? "Selected slide"}
-                      className="max-h-[420px] w-full rounded-xl border border-zinc-700 bg-black object-contain"
-                    />
+                    <>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={selectedSlide.thumbUrl}
+                        alt={`Demo image, ${selectedSlide.label ?? "selected slide"}. Not the real slide.`}
+                        className="max-h-[420px] w-full rounded-xl border border-zinc-700 bg-black object-contain"
+                      />
+                      <p className="mt-2 text-xs text-zinc-500">Demo image. Not the real slide.</p>
+                    </>
                   ) : selectedSlide ? (
                     <p className="rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-8 text-center text-sm text-zinc-500">
                       This slide is still in the lab.
@@ -1155,10 +1113,9 @@ export function DiagnosisClient({
                   <button
                     type="button"
                     onClick={() => handleRequestLab("IHC")}
-                    disabled={requestLabSubmitting}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200 transition-colors hover:bg-amber-500/25"
                   >
-                    {requestLabSubmitting ? "Sending..." : "Request IHC"}
+                    Request IHC
                   </button>
                 </div>
                 {immunoExpanded && (
@@ -1231,10 +1188,9 @@ export function DiagnosisClient({
                   <button
                     type="button"
                     onClick={() => handleRequestLab("MOLECULAR")}
-                    disabled={requestLabSubmitting}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-teal-500/40 bg-teal-500/15 px-3 py-1.5 text-xs font-medium text-teal-200 transition-colors hover:bg-teal-500/25 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-teal-500/40 bg-teal-500/15 px-3 py-1.5 text-xs font-medium text-teal-200 transition-colors hover:bg-teal-500/25"
                   >
-                    {requestLabSubmitting ? "Sending..." : "Request Molecular"}
+                    Request Molecular
                   </button>
                 </div>
                 {molecularExpanded && (
@@ -1368,7 +1324,7 @@ export function DiagnosisClient({
           <div className="w-full max-w-sm rounded-2xl border border-zinc-200 bg-white p-6 shadow-xl">
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-lg font-semibold text-zinc-900">
-                Request Extra Test
+                {requestFamily === "IHC" ? "Request IHC" : requestFamily === "MOLECULAR" ? "Request Molecular" : "Request Extra Test"}
               </h3>
               <button
                 type="button"
@@ -1389,7 +1345,7 @@ export function DiagnosisClient({
               Select a stain type. The case will be sent to Micro for processing.
             </p>
             <div className="mb-6 space-y-2">
-              {EXTRA_STAIN_OPTIONS.map(({ displayLabel }) => (
+              {stainsForRequest(requestFamily).map(({ displayLabel }) => (
                 <label
                   key={displayLabel}
                   className="flex cursor-pointer items-center gap-3 rounded-lg border border-zinc-200 px-4 py-3 transition-colors hover:bg-zinc-50"

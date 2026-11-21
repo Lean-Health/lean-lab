@@ -122,13 +122,21 @@ export function CoordinatorContent() {
   }, []);
 
   useEffect(() => {
-    loadCases();
+    const first = window.setTimeout(() => {
+      void loadCases();
+    }, 0);
     const timer = setInterval(() => loadCases(true), 2000);
-    return () => clearInterval(timer);
+    return () => {
+      window.clearTimeout(first);
+      clearInterval(timer);
+    };
   }, [loadCases]);
 
   useEffect(() => {
-    loadPathologists();
+    const first = window.setTimeout(() => {
+      void loadPathologists();
+    }, 0);
+    return () => window.clearTimeout(first);
   }, [loadPathologists]);
 
   const awaitingMacro = useMemo(

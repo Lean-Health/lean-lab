@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useMemo } from "react";
 import Link from "next/link";
-import { CheckCircle2, Play, Eye, Printer } from "lucide-react";
+import { CheckCircle2, Eye, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -18,6 +18,7 @@ import { supabase } from "@/lib/supabase";
 import { Inter } from "next/font/google";
 import { DueMark } from "@/components/workflow/DueMark";
 import { LabScanBar } from "@/components/workflow/LabScanBar";
+import { isOnLabWorklist, labWorklistBadge } from "@/core/domain/demo-flow";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
@@ -81,26 +82,32 @@ export default function MicroStationPage() {
   };
 
   useEffect(() => {
-    loadCases();
+    const first = window.setTimeout(() => {
+      void loadCases();
+    }, 0);
     const timer = setInterval(() => loadCases(true), 2000);
-    return () => clearInterval(timer);
+    return () => {
+      window.clearTimeout(first);
+      clearInterval(timer);
+    };
   }, []);
 
-  const hasPendingSlide = (c: CaseRow): boolean => {
+  const pendingSlides = (c: CaseRow): number => {
     const slides =
       c.specimens?.flatMap((s) =>
         (s.blocks ?? []).flatMap((b) => b.slides ?? [])
       ) ?? [];
-    return slides.some((s) => s.status === "pending");
+    return slides.filter((s) => s.status === "pending").length;
   };
 
   const activeQueue = useMemo(() => {
-    const macroDone = cases.filter((c) => c.status === "macro_done");
-    const processingWithPending = cases.filter(
-      (c) =>
-        c.status === "processing" && hasPendingSlide(c)
+    const visible = cases.filter((c) =>
+      isOnLabWorklist({ status: c.status, pendingSlides: pendingSlides(c) })
     );
-    return [...processingWithPending, ...macroDone];
+    return [
+      ...visible.filter((c) => c.status === "processing"),
+      ...visible.filter((c) => c.status !== "processing"),
+    ];
   }, [cases]);
 
   const completedToday = useMemo(
@@ -218,11 +225,17 @@ export default function MicroStationPage() {
                           {c.specimen_type ?? "—"}
                         </TableCell>
                         <TableCell className="px-6 py-4">
-                          {c.status === "processing" && c.assigned_pathologist ? (
+                          {labWorklistBadge({
+                            status: c.status,
+                            assigned: Boolean(c.assigned_pathologist),
+                          }) === "additional" ? (
                             <Badge className="rounded-full bg-amber-500/30 text-amber-300 border-amber-500/50">
                               Additional Request
                             </Badge>
-                          ) : c.status === "processing" ? (
+                          ) : labWorklistBadge({
+                            status: c.status,
+                            assigned: Boolean(c.assigned_pathologist),
+                          }) === "new" ? (
                             <Badge className="rounded-full bg-amber-500/20 text-amber-400 border-amber-500/40">
                               New Request
                             </Badge>

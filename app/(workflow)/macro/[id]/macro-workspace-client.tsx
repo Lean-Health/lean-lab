@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState, useCallback } from "react";
 import {
   Box,
   Layers,
@@ -225,14 +225,12 @@ export function MacroWorkspaceClient({
   const [savingMacro, setSavingMacro] = useState(false);
   const [printToast, setPrintToast] = useState(false);
   const [finishing, setFinishing] = useState(false);
-  const [isListening, setIsListening] = useState(false);
   const [isPolishing, setIsPolishing] = useState(false);
   const [isReviewing, setIsReviewing] = useState(false);
   const [originalText, setOriginalText] = useState("");
   const [suggestedText, setSuggestedText] = useState("");
   const [isAddingBlock, setIsAddingBlock] = useState(false);
   const [deletingBlockId, setDeletingBlockId] = useState<string | null>(null);
-  const recognitionRef = useRef<{ stop: () => void } | null>(null);
 
   const saveMacroscopic = useCallback(
     async (text: string) => {
@@ -264,14 +262,6 @@ export function MacroWorkspaceClient({
     }, 800);
     return () => clearTimeout(timer);
   }, [macroscopicDescription, caseData.macroscopic_description, saveMacroscopic]);
-
-  useEffect(() => {
-    return () => {
-      if (recognitionRef.current?.stop) {
-        recognitionRef.current.stop();
-      }
-    };
-  }, []);
 
   const handleToggleDictation = () => {
     void fetch("/api/foundation", {
@@ -651,21 +641,11 @@ export function MacroWorkspaceClient({
                   <button
                     type="button"
                     onClick={handleToggleDictation}
-                    className={cn(
-                      "group relative inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-all",
-                      isListening
-                        ? "bg-red-500/20 text-red-400 ring-2 ring-red-500/60 shadow-[0_0_12px_rgba(239,68,68,0.25)]"
-                        : "text-zinc-200 hover:bg-zinc-800/80 hover:text-white"
-                    )}
-                    title="Dictate into Macroscopic Description"
+                    className="group relative inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-zinc-200 transition-all hover:bg-zinc-800/80 hover:text-white"
+                    title="Send the draft to the secretary"
                   >
-                    <Mic
-                      className={cn(
-                        "size-3.5",
-                        isListening && "animate-pulse"
-                      )}
-                    />
-                    {isListening ? "Listening..." : "Dictate"}
+                    <Mic className="size-3.5" />
+                    Dictate
                   </button>
                   {aiEnabled && (
                     <button

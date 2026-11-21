@@ -22,6 +22,9 @@ export function TextBlockPicker({
   onChange: (next: string) => void;
 }) {
   const [blocks, setBlocks] = useState<TextBlock[]>([]);
+  const [title, setTitle] = useState("");
+  const [note, setNote] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     const organQuery = organ ? `&organ=${encodeURIComponent(organ)}` : "";
@@ -32,29 +35,74 @@ export function TextBlockPicker({
         setBlocks(rows.filter((row) => row.section === section));
       })
       .catch(() => setBlocks([]));
-  }, [organ, section]);
+  }, [organ, section, reloadKey]);
 
-  if (blocks.length === 0) return null;
+  const saveMine = async () => {
+    const phrase = value.trim();
+    if (!phrase) return;
+    const response = await fetch("/api/foundation", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        action: "saveTextBlock",
+        personal: true,
+        organ: organ || "general",
+        section,
+        title: title.trim(),
+        body: phrase,
+      }),
+    });
+    if (!response.ok) {
+      setNote("Could not save");
+      return;
+    }
+    setTitle("");
+    setNote("Saved for you");
+    setReloadKey((current) => current + 1);
+  };
 
   return (
-    <label className="inline-flex items-center gap-2 text-xs text-zinc-400">
-      Template
-      <select
-        aria-label={`Insert ${section} template`}
-        className="rounded-full border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-200"
-        value=""
-        onChange={(event) => {
-          const block = blocks.find((row) => row.id === event.target.value);
-          if (block) onChange(insertTextBlock(value, block.body));
-        }}
-      >
-        <option value="">Insert</option>
-        {blocks.map((block) => (
-          <option key={block.id} value={block.id}>
-            {block.title}
-          </option>
-        ))}
-      </select>
-    </label>
+    <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+      {blocks.length > 0 && (
+        <label className="inline-flex items-center gap-2">
+          Template
+          <select
+            aria-label={`Insert ${section} template`}
+            className="rounded-full border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-200"
+            value=""
+            onChange={(event) => {
+              const block = blocks.find((row) => row.id === event.target.value);
+              if (block) onChange(insertTextBlock(value, block.body));
+            }}
+          >
+            <option value="">Insert</option>
+            {blocks.map((block) => (
+              <option key={block.id} value={block.id}>
+                {block.title}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {value.trim() && (
+        <>
+          <input
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            placeholder="Name this phrase"
+            aria-label={`Name this ${section} phrase`}
+            className="w-40 rounded-full border border-zinc-700 bg-zinc-900 px-3 py-1 text-zinc-200 placeholder:text-zinc-500"
+          />
+          <button
+            type="button"
+            onClick={() => void saveMine()}
+            className="rounded-full border border-zinc-700 px-3 py-1 text-zinc-200 hover:bg-zinc-800"
+          >
+            Save for me
+          </button>
+        </>
+      )}
+      {note && <span className="text-zinc-500">{note}</span>}
+    </div>
   );
 }

@@ -251,8 +251,9 @@ function Quality({
   setReason: (value: string) => void;
   act: (body: Record<string, unknown>) => Promise<unknown>;
 }) {
+  const [openedAt] = useState(() => Date.now());
   const rows = (Array.isArray(data) ? data as { id: string; case_id: string; reason: string; sender: string | null; at: string }[] : [])
-    .filter((row) => Date.now() - new Date(row.at).getTime() <= 31 * 24 * 60 * 60 * 1000)
+    .filter((row) => openedAt - new Date(row.at).getTime() <= 31 * 24 * 60 * 60 * 1000)
     .filter((row) => !reason || row.reason === reason);
   return (
     <div className="space-y-4">

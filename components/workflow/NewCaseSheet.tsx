@@ -244,7 +244,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
   const isEditMode = Boolean(existingCase);
 
   const specimenCards = useMemo(() => {
-    return specimens.map((s, i) => ({
+    return specimens.map((s) => ({
       label: caseId ? `${caseId}-${s.label}` : "—",
       specimenLabel: s.label,
       description: s.description,

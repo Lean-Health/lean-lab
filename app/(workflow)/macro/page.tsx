@@ -64,7 +64,10 @@ export default function MacroStationPage() {
   };
 
   useEffect(() => {
-    loadCases();
+    const first = window.setTimeout(() => {
+      void loadCases();
+    }, 0);
+    return () => window.clearTimeout(first);
   }, []);
 
   const pendingCases = useMemo(

@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
+  accessionStatusCounts,
   chooseScanRoute,
   GEMINI_SCAN_MODELS,
   isCaseUrgent,
+  isInAccessionWindow,
+  isOnLabWorklist,
   isRetryableGeminiError,
   isReceivedToday,
   labRequestSlide,
+  labWorklistBadge,
+  matchesAccessionSearch,
   reportSigner,
+  stainsForRequest,
 } from "@/core/domain/demo-flow";
 
 describe("demo flow", () => {
@@ -60,5 +66,43 @@ describe("demo flow", () => {
     expect(isRetryableGeminiError("429 quota exceeded")).toBe(true);
     expect(isRetryableGeminiError("model not found")).toBe(true);
     expect(isRetryableGeminiError("invalid api key")).toBe(false);
+  });
+
+  it("opens accessioning on today, then this week, then everything", () => {
+    const now = new Date(2026, 10, 18, 15, 0);
+    expect(isInAccessionWindow("2026-11-18T09:00:00", "today", now)).toBe(true);
+    expect(isInAccessionWindow("2026-11-16T09:00:00", "today", now)).toBe(false);
+    expect(isInAccessionWindow("2026-11-16T09:00:00", "week", now)).toBe(true);
+    expect(isInAccessionWindow("2026-11-15T09:00:00", "week", now)).toBe(false);
+    expect(isInAccessionWindow("2026-11-15T09:00:00", "all", now)).toBe(true);
+    expect(isInAccessionWindow(null, "today", now)).toBe(false);
+  });
+
+  it("searches accessioning by name, case or specimen and counts the visible statuses", () => {
+    const rows = [
+      { id: "DEMO-2026-0012", patient_name: "Luca Romano", specimen_type: "Gastric biopsy", status: "registered" },
+      { id: "DEMO-2026-0007", patient_name: "Anna Schmidt", specimen_type: "Breast core", status: "registered" },
+    ];
+    expect(matchesAccessionSearch(rows[0], "romano")).toBe(true);
+    expect(matchesAccessionSearch(rows[0], "0012")).toBe(true);
+    expect(matchesAccessionSearch(rows[0], "breast")).toBe(false);
+    expect(matchesAccessionSearch(rows[0], "  ")).toBe(true);
+    expect(accessionStatusCounts(rows.filter((row) => matchesAccessionSearch(row, "biopsy")))).toEqual([
+      { status: "registered", count: 1 },
+    ]);
+  });
+
+  it("keeps a processing case off the lab list until a pending slide exists", () => {
+    expect(isOnLabWorklist({ status: "processing", pendingSlides: 0 })).toBe(false);
+    expect(isOnLabWorklist({ status: "processing", pendingSlides: 1 })).toBe(true);
+    expect(isOnLabWorklist({ status: "macro_done", pendingSlides: 0 })).toBe(true);
+    expect(labWorklistBadge({ status: "processing", assigned: true })).toBe("additional");
+    expect(labWorklistBadge({ status: "processing", assigned: false })).toBe("new");
+  });
+
+  it("offers only the stains that belong to the button the pathologist pressed", () => {
+    expect(stainsForRequest("IHC").map((row) => row.displayLabel)).toEqual(["IHC - HER2", "IHC - Ki67"]);
+    expect(stainsForRequest("MOLECULAR").map((row) => row.displayLabel)).toEqual(["Molecular"]);
+    expect(stainsForRequest("any").map((row) => row.displayLabel)).toContain("PAS");
   });
 });

@@ -13,6 +13,72 @@ export function isReceivedToday(createdAt: string | null | undefined, now: Date)
   );
 }
 
+export type AccessionWindow = "today" | "week" | "all";
+
+export function isInAccessionWindow(
+  createdAt: string | null | undefined,
+  window: AccessionWindow,
+  now: Date
+): boolean {
+  if (window === "all") return true;
+  if (!createdAt) return false;
+  const received = new Date(createdAt);
+  if (Number.isNaN(received.getTime())) return false;
+  if (window === "today") return isReceivedToday(createdAt, now);
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const monday = new Date(day);
+  monday.setDate(day.getDate() - ((day.getDay() + 6) % 7));
+  const nextDay = new Date(day);
+  nextDay.setDate(day.getDate() + 1);
+  return received >= monday && received < nextDay;
+}
+
+export function matchesAccessionSearch(
+  row: { id?: string | null; patient_name?: string | null; specimen_type?: string | null },
+  query: string
+): boolean {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  return [row.id, row.patient_name, row.specimen_type].some((value) =>
+    String(value ?? "").toLowerCase().includes(needle)
+  );
+}
+
+export function accessionStatusCounts<T extends { status?: string | null }>(
+  rows: T[]
+): { status: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const status = row.status || "unknown";
+    counts.set(status, (counts.get(status) ?? 0) + 1);
+  }
+  return [...counts.entries()].map(([status, count]) => ({ status, count }));
+}
+
+export function isOnLabWorklist(input: { status: string; pendingSlides: number }): boolean {
+  if (input.status === "macro_done") return true;
+  return input.status === "processing" && input.pendingSlides > 0;
+}
+
+export function labWorklistBadge(input: { status: string; assigned: boolean }): "additional" | "new" | "waiting" {
+  if (input.status === "processing" && input.assigned) return "additional";
+  if (input.status === "processing") return "new";
+  return "waiting";
+}
+
+export const EXTRA_STAIN_OPTIONS = [
+  { stainType: "IHC", labelSuffix: "IHC-HER2", displayLabel: "IHC - HER2" },
+  { stainType: "IHC", labelSuffix: "IHC-Ki67", displayLabel: "IHC - Ki67" },
+  { stainType: "MOLECULAR", labelSuffix: "MOLECULAR", displayLabel: "Molecular" },
+  { stainType: "PAS", labelSuffix: "PAS", displayLabel: "PAS" },
+  { stainType: "SPECIAL_STAIN", labelSuffix: "SPECIAL_STAIN", displayLabel: "Special Stain" },
+] as const;
+
+export function stainsForRequest(kind: "IHC" | "MOLECULAR" | "any") {
+  if (kind === "any") return EXTRA_STAIN_OPTIONS;
+  return EXTRA_STAIN_OPTIONS.filter((row) => row.stainType === kind);
+}
+
 export function labRequestSlide(kind: "IHC" | "MOLECULAR", blockLabel: string | null | undefined) {
   const label = blockLabel?.trim() || "A1";
   if (kind === "IHC") {

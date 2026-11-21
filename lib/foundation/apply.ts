@@ -721,12 +721,15 @@ export function applyFoundation(db: LocalDatabase, body: FoundationRequest, acto
   }
 
   if (action === "saveTextBlock") {
+    const phrase = String(body.body ?? "").trim();
+    if (!phrase) return { ok: false, error: "Write the phrase before saving it." };
+    const title = String(body.title ?? "").trim() || phrase.slice(0, 48);
     db.text_blocks.push({
       id: randomBytes(8).toString("hex"),
       organ: body.organ ?? "general",
       section: body.section ?? "diagnosis",
-      title: body.title ?? "Block",
-      body: body.body ?? "",
+      title,
+      body: phrase,
       owner_id: body.personal ? actor.id : null,
       created_at: now.toISOString(),
     });
@@ -835,7 +838,11 @@ export function foundationView(db: LocalDatabase, view: string, query: URLSearch
   if (view === "prices") return db.price_items;
   if (view === "blocks") {
     const organ = query.get("organ");
-    return db.text_blocks.filter((row) => !organ || row.organ === organ || row.organ === "general");
+    return db.text_blocks.filter((row) => {
+      const organOk = !organ || row.organ === organ || row.organ === "general";
+      const owner = row.owner_id ? String(row.owner_id) : "";
+      return organOk && (!owner || owner === actor.id);
+    });
   }
   if (view === "history") {
     const caseId = query.get("caseId");

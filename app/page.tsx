@@ -120,7 +120,10 @@ export default function LandingPage() {
   }, [debouncedTerm]);
 
   useEffect(() => {
-    search();
+    const first = window.setTimeout(() => {
+      void search();
+    }, 0);
+    return () => window.clearTimeout(first);
   }, [search]);
 
   return (

@@ -83,7 +83,10 @@ export default function BillingPage() {
   }, []);
 
   useEffect(() => {
-    loadCases();
+    const first = window.setTimeout(() => {
+      void loadCases();
+    }, 0);
+    return () => window.clearTimeout(first);
   }, [loadCases]);
 
   const handlePrepareInvoice = async () => {
