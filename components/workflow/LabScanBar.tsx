@@ -2,6 +2,11 @@
 
 import { useState } from "react";
 
+function orderAge(iso: string): string {
+  const days = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 86_400_000));
+  return days === 1 ? "1 day" : `${days} days`;
+}
+
 export function LabScanBar() {
   const [code, setCode] = useState("");
   const [expected, setExpected] = useState("");
@@ -71,7 +76,7 @@ export function LabScanBar() {
       <ul className="mt-3 space-y-1 text-sm text-zinc-300">
         {orders.slice(0, 8).map((order) => (
           <li key={order.id} className="flex items-center justify-between gap-3">
-            <span>{order.case_id} · {order.section} · {order.marker} · {order.status}</span>
+            <span>{order.case_id} · {order.section} · {order.marker} · {order.status}{order.requested_at ? ` · ${orderAge(order.requested_at)}` : ""}</span>
             {order.status === "requested" && (
               <button
                 className="rounded-full bg-zinc-800 px-3 py-1 text-xs"

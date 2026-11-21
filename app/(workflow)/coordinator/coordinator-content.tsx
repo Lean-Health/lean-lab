@@ -104,7 +104,7 @@ export function CoordinatorContent() {
     setPathologists((data ?? []) as Pathologist[]);
   }, []);
 
-  const loadCases = async (silent = false) => {
+  const loadCases = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     const { data, error } = await supabase
       .from("cases")
@@ -119,13 +119,13 @@ export function CoordinatorContent() {
     }
     setLoadedAt(new Date());
     setLoading(false);
-  };
+  }, []);
 
   useEffect(() => {
     loadCases();
     const timer = setInterval(() => loadCases(true), 2000);
     return () => clearInterval(timer);
-  }, []);
+  }, [loadCases]);
 
   useEffect(() => {
     loadPathologists();
@@ -227,6 +227,25 @@ export function CoordinatorContent() {
   }, [cases, explorerPathologist, explorerStatus, explorerIntakeDate, loadedAt]);
 
   const handleAutoDistribute = useCallback(async () => {
+    if (unassignedCases.length === 0) return;
+    setDistributing(true);
+    if (process.env.NEXT_PUBLIC_DATA_STORE === "local") {
+      const reasons: string[] = [];
+      for (const item of unassignedCases) {
+        const response = await fetch("/api/foundation", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "suggest", caseId: item.id, apply: true }),
+        });
+        const body = await response.json();
+        if (body.data?.reason) reasons.push(`${item.id}: ${body.data.reason}`);
+      }
+      await loadCases(true);
+      setToast(reasons[0] ?? "No pathologist was available.");
+      setTimeout(() => setToast(null), 4000);
+      setDistributing(false);
+      return;
+    }
     const activePathologists = pathologists.filter((p) => p.is_active);
     if (unassignedCases.length === 0 || activePathologists.length === 0) return;
 
@@ -261,7 +280,7 @@ export function CoordinatorContent() {
     setToast("Cases assigned to the least loaded pathologists, urgent first.");
     setTimeout(() => setToast(null), 3000);
     setDistributing(false);
-  }, [unassignedCases, pathologists, cases]);
+  }, [unassignedCases, pathologists, cases, loadCases]);
 
   const handleAssign = async (caseId: string) => {
     const pathologist = selectedPathologist[caseId];

@@ -102,10 +102,13 @@ function Board({
         <h2 className="mb-2 text-sm uppercase tracking-wider text-zinc-500">Received and signed</h2>
         <svg viewBox="0 0 300 80" className="h-24 w-full rounded-xl bg-zinc-900">
           {trend.map(([, value], index) => (
-            <rect key={index} x={index * 10} y={80 - (value.received / max) * 70} width="4" height={(value.received / max) * 70} fill="#60a5fa" />
+            <g key={index}>
+              <rect x={index * 10} y={80 - (value.received / max) * 70} width="4" height={(value.received / max) * 70} fill="#60a5fa" />
+              <rect x={index * 10 + 4} y={80 - (value.signed / max) * 70} width="4" height={(value.signed / max) * 70} fill="#34d399" />
+            </g>
           ))}
         </svg>
-        <p className="mt-1 text-xs text-zinc-500">Each bar is cases received that day. Medians below use the audit trail only.</p>
+        <p className="mt-1 text-xs text-zinc-500">Blue bars are cases received. Green bars are cases signed. The last 30 days show whether the queue grew.</p>
       </section>
       <section className="grid gap-3 md:grid-cols-3">
         {(board.medians ?? []).map((item) => (
@@ -248,7 +251,9 @@ function Quality({
   setReason: (value: string) => void;
   act: (body: Record<string, unknown>) => Promise<unknown>;
 }) {
-  const rows = Array.isArray(data) ? data as { id: string; case_id: string; reason: string; sender: string | null; at: string }[] : [];
+  const rows = (Array.isArray(data) ? data as { id: string; case_id: string; reason: string; sender: string | null; at: string }[] : [])
+    .filter((row) => Date.now() - new Date(row.at).getTime() <= 31 * 24 * 60 * 60 * 1000)
+    .filter((row) => !reason || row.reason === reason);
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-2">

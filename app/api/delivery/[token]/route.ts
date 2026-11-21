@@ -11,6 +11,7 @@ export async function GET(_request: Request, context: { params: Promise<{ token:
   const found = await mutateLocal((db) => {
     const delivery = db.deliveries.find((row) => row.token_hash === hash);
     if (!delivery) return null;
+    if (!delivery.received_at) delivery.received_at = new Date().toISOString();
     const sent = new Date(String(delivery.sent_at)).getTime();
     if (Number.isNaN(sent) || Date.now() - sent > 7 * 24 * 60 * 60 * 1000) return { expired: true };
     const report = [...db.reports].reverse().find((row) => row.case_id === delivery.case_id && row.status === "signed");

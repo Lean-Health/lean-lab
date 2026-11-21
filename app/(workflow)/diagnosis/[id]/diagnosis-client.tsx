@@ -627,6 +627,7 @@ export function DiagnosisClient({
 
   const [pathologistName, setPathologistName] = useState<string | null>(null);
   const [residentSignature, setResidentSignature] = useState<ReportSignature | null>(null);
+  const [resultSignal, setResultSignal] = useState<string | null>(null);
   useEffect(() => {
     fetch("/api/session")
       .then((response) => response.json())
@@ -657,6 +658,13 @@ export function DiagnosisClient({
         }
       })
       .catch(() => undefined);
+    fetch(`/api/foundation?view=signal&caseId=${encodeURIComponent(caseId)}`)
+      .then((response) => response.json())
+      .then((body) => {
+        const label = body.data?.label;
+        setResultSignal(label && label !== "No ancillary order" ? String(label) : null);
+      })
+      .catch(() => setResultSignal(null));
   }, [caseId]);
 
   const confirmFixation = async (marker: string) => {
@@ -820,6 +828,7 @@ export function DiagnosisClient({
             {caseData.patient_name}
           </h1>
           <p className="font-mono text-sm text-zinc-500">{caseData.id}</p>
+          {resultSignal && <p className="text-sm text-amber-200">{resultSignal}</p>}
         </div>
 
         {/* Right: Actions */}

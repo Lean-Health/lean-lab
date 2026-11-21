@@ -106,9 +106,9 @@ export default function DiagnosisIndexPage() {
     setPathologistsLoading(false);
   }, []);
 
-  const loadCases = useCallback(async () => {
+  const loadCases = useCallback(async (silent = false) => {
     if (!currentName) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     const { data, error } = await supabase
       .from("cases")
       .select("id, patient_name, status, specimen_type, assigned_pathologist, is_urgent, due_at, complexity, specimens(id, blocks(id, slides(id, stain_type)))")
@@ -140,7 +140,10 @@ export default function DiagnosisIndexPage() {
   }, []);
 
   useEffect(() => {
-    if (currentName) loadCases();
+    if (!currentName) return;
+    loadCases();
+    const timer = setInterval(() => loadCases(true), 2000);
+    return () => clearInterval(timer);
   }, [currentName, loadCases]);
 
   const isUrgent = (c: CaseRow) => isCaseUrgent(c);

@@ -353,7 +353,20 @@ export function applyFoundation(db: LocalDatabase, body: FoundationRequest, acto
     }
     event(db, actor, String(order.case_id), "order_" + order.status, from, String(order.status), String(order.marker ?? ""));
     const signal = resultsSignal(ordersOf(db, String(order.case_id)), now);
-    if (signal.ready && action === "completeOrder") notify(db, "results_back", String(order.case_id), "pathologist");
+    if (signal.ready && action === "completeOrder") {
+      notify(db, "results_back", String(order.case_id), "pathologist");
+      const parent = caseRow(db, String(order.case_id));
+      if (parent && parent.status === "processing") {
+        try {
+          assertTransition(String(parent.status), "diagnosis_pending");
+          const from = String(parent.status);
+          parent.status = "diagnosis_pending";
+          event(db, actor, String(parent.id), "status", from, "diagnosis_pending", "All results back");
+        } catch {
+          // The case is not at a step that can return to the pathologist.
+        }
+      }
+    }
     return { ok: true, data: { status: order.status, signal } };
   }
 
@@ -677,6 +690,14 @@ export function applyFoundation(db: LocalDatabase, body: FoundationRequest, acto
     if (!row) return { ok: false, error: "Case not found." };
     const organ = organOf(String(row.specimen_type ?? ""));
     const decision = suggestAssignee(organ, assignees(db), now);
+    if (body.apply === true && decision.staffId) {
+      const staff = db.staff.find((item) => item.id === decision.staffId);
+      if (staff) {
+        row.assigned_pathologist_id = staff.id;
+        row.assigned_pathologist = staff.display_name;
+        event(db, actor, String(row.id), "assigned", null, String(staff.display_name), decision.reason);
+      }
+    }
     return { ok: true, data: decision };
   }
 

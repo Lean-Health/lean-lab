@@ -159,6 +159,72 @@ describe("phase 2 foundations", () => {
     expect(db.scans.some((row) => row.ok === false)).toBe(true);
   });
 
+  it("refuses a jump from registered to reported", () => {
+    const db = emptyLocalDatabase();
+    db.cases.push({ id: "2026-0003", status: "registered" });
+    const refused = applyLocalOp(db, op({
+      table: "cases",
+      action: "update",
+      actor: pathologist,
+      filters: [{ op: "eq", column: "id", value: "2026-0003" }],
+      payload: { status: "reported" },
+    }));
+    expect(refused.error).not.toBeNull();
+    expect(db.cases[0].status).toBe("registered");
+  });
+
+  it("returns the case to priority review when the last order is done", () => {
+    const db = emptyLocalDatabase();
+    ensureFoundation(db, now);
+    db.cases.push({ id: "2026-0006", status: "processing", priority: "urgent", is_urgent: true, created_at: now.toISOString() });
+    db.orders.push({ id: "ord", case_id: "2026-0006", marker: "Ki67", section: "ihc", status: "requested", requested_at: "2026-11-16T15:00:00.000Z" });
+    const done = applyFoundation(db, { action: "completeOrder", orderId: "ord" }, tech, now);
+    expect(done.ok && done.data).toMatchObject({ signal: { ready: true, label: "All results back" } });
+    expect(db.cases[0].status).toBe("diagnosis_pending");
+    expect(db.notifications.some((row) => String(row.text).includes("2026-0006"))).toBe(true);
+  });
+
+  it("requires a reason to cancel and a confirmation to correct the patient", () => {
+    const db = emptyLocalDatabase();
+    ensureFoundation(db, now);
+    db.cases.push({ id: "2026-0011", status: "registered", created_at: now.toISOString() });
+    db.patients.push({ id: "pat", display_name: "Correct Name", dob: "1980-01-01" });
+    expect(applyFoundation(db, { action: "cancel", caseId: "2026-0011" }, pathologist, now).ok).toBe(false);
+    expect(applyFoundation(db, { action: "cancel", caseId: "2026-0011", reason: "Pot empty" }, pathologist, now).ok).toBe(true);
+    expect(applyFoundation(db, { action: "correctPatient", caseId: "2026-0011", patientId: "pat", reason: "Wrong label" }, secretary, now).ok).toBe(false);
+    const corrected = applyFoundation(db, { action: "correctPatient", caseId: "2026-0011", patientId: "pat", reason: "Wrong label", confirmed: true }, secretary, now);
+    expect(corrected.ok).toBe(true);
+    expect(db.cases[0].patient_name).toBe("Correct Name");
+  });
+
+  it("assigns the other breast specialist and records why", () => {
+    const db = emptyLocalDatabase();
+    ensureFoundation(db, now);
+    db.cases.push({ id: "2026-0014", status: "macro_done", specimen_type: "Breast core biopsy", created_at: now.toISOString() });
+    const ada = db.staff.find((row) => row.id === "ada.klein@lab.local");
+    if (ada) ada.absent_until = "2099-01-01T00:00:00.000Z";
+    const result = applyFoundation(db, { action: "suggest", caseId: "2026-0014", apply: true }, { id: "sam.coord@lab.local", role: "coordinator", name: "Sam Rossi" }, now);
+    expect(result.ok && result.data).toMatchObject({ staffId: "maya.berg@lab.local" });
+    expect(db.cases.find((row) => row.id === "2026-0014")?.assigned_pathologist).toBe("Dr. Maya Berg");
+  });
+
+  it("allows a frozen section to skip the lab and records a second opinion", () => {
+    const db = emptyLocalDatabase();
+    ensureFoundation(db, now);
+    db.cases.push({ id: "2026-0016", status: "registered", priority: "frozen" });
+    const moved = applyLocalOp(db, op({
+      table: "cases",
+      action: "update",
+      actor: pathologist,
+      filters: [{ op: "eq", column: "id", value: "2026-0016" }],
+      payload: { status: "diagnosis_pending" },
+    }));
+    expect(moved.error).toBeNull();
+    const opinion = applyFoundation(db, { action: "secondOpinion", caseId: "2026-0016", direction: "out", destination: "Reference centre" }, pathologist, now);
+    expect(opinion.ok).toBe(true);
+    expect(db.orders.some((row) => row.order_type === "second_opinion_out")).toBe(true);
+  });
+
   it("warns before a HER2 order when breast fixation is 80 hours", () => {
     const db = emptyLocalDatabase();
     ensureFoundation(db, now);
