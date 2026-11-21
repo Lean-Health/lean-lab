@@ -20,11 +20,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
-import { DICTATION_LANG } from "@/lib/dictation";
 import { polishTextAction } from "@/app/actions/ai-polish";
 import { isAiEnabled } from "@/core/ai/provider";
 import { labRequestSlide, reportSigner } from "@/core/domain/demo-flow";
-import { buildReportDocument, type ReportDocument } from "@/core/domain/report-document";
+import { organOf } from "@/core/domain/foundation";
+import { buildReportDocument, type ReportDocument, type ReportSignature } from "@/core/domain/report-document";
+import { CaseHistory } from "@/components/workflow/CaseHistory";
+import { TextBlockPicker } from "@/components/workflow/TextBlockPicker";
 
 interface Slide {
   id: string;
@@ -339,86 +341,19 @@ export function DiagnosisClient({
   }, []);
 
   const startDictation = (field: FieldKey) => {
-    if (typeof window === "undefined") return;
-    type SpeechRecognitionCtor = new () => {
-      lang: string;
-      continuous: boolean;
-      interimResults: boolean;
-      start: () => void;
-      stop: () => void;
-      onresult: ((event: {
-        resultIndex: number;
-        results: ArrayLike<{ 0: { transcript: string }; isFinal?: boolean }>;
-      }) => void) | null;
-      onerror: ((event: { error?: string }) => void) | null;
-      onend: (() => void) | null;
-    };
-    const w = window as Window & {
-      SpeechRecognition?: SpeechRecognitionCtor;
-      webkitSpeechRecognition?: SpeechRecognitionCtor;
-    };
-    const SpeechRecognition =
-      w.SpeechRecognition || w.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      alert("Speech recognition is not supported in this browser.");
-      return;
-    }
-    if (recognitionRef.current) {
-      recognitionRef.current.stop();
-      recognitionRef.current = null;
-    }
-    const recognition = new SpeechRecognition();
-    recognition.lang = DICTATION_LANG;
-    recognition.continuous = false;
-    recognition.interimResults = false;
-
-    recognition.onresult = (event) => {
-      let transcript = "";
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        transcript += event.results[i]![0]!.transcript;
-      }
-      const text = transcript.trim();
-      if (!text) return;
-
-      const append = (prev: string) =>
-        prev ? prev + (prev.endsWith(" ") ? "" : " ") + text : text;
-
-      switch (field) {
-        case "macro":
-          setMacroText(append);
-          break;
-        case "immuno":
-          setImmunoText(append);
-          break;
-        case "molecular":
-          setMolecularText(append);
-          break;
-        default:
-          setDiagnosisText(append);
-      }
-    };
-
-    recognition.onerror = (event) => {
-      if (
-        event.error === "not-allowed" ||
-        event.error === "service-not-allowed"
-      ) {
-        alert("Microphone access was denied.");
-      }
-      setIsListening(false);
-      setActiveField(null);
-      recognitionRef.current = null;
-    };
-
-    recognition.onend = () => {
-      setIsListening(false);
-      recognitionRef.current = null;
-    };
-
-    recognition.start();
-    recognitionRef.current = recognition;
-    setIsListening(true);
-    setActiveField(field);
+    const text =
+      field === "macro" ? macroText : field === "immuno" ? immunoText : field === "molecular" ? molecularText : diagnosisText;
+    void fetch("/api/foundation", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "dictate", caseId, text }),
+    }).then(() => {
+      setToast({
+        message: "Draft sent to the secretary. Browser speech stays off so audio is not sent to Google.",
+        type: "success",
+      });
+      setTimeout(() => setToast(null), 4000);
+    });
   };
 
   const stopDictation = () => {
@@ -521,6 +456,8 @@ export function DiagnosisClient({
       setTimeout(() => setToast(null), 4000);
       return;
     }
+    const marker = kind === "IHC" ? "IHC" : "Molecular panel";
+    if (!(await confirmFixation(marker))) return;
 
     const stain = labRequestSlide(kind, block.label);
 
@@ -543,6 +480,19 @@ export function DiagnosisClient({
       .update({ status: "processing" })
       .eq("id", caseId);
 
+    await fetch("/api/foundation", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        action: "createOrder",
+        caseId,
+        blockId: block.id,
+        orderType: kind,
+        marker,
+        section: kind === "IHC" ? "ihc" : "molecular",
+      }),
+    });
+
     setRequestLabSubmitting(false);
     if (error) {
       setToast({ message: error.message ?? "The slide was created, but the case status did not update", type: "error" });
@@ -557,6 +507,7 @@ export function DiagnosisClient({
     if (!requestStainsBlock || !requestStainsSelected) return;
     const option = EXTRA_STAIN_OPTIONS.find((o) => o.displayLabel === requestStainsSelected);
     if (!option) return;
+    if (!(await confirmFixation(option.displayLabel))) return;
 
     setRequestStainsSubmitting(true);
     const slideLabel = `${requestStainsBlock.label}-${option.labelSuffix}`;
@@ -590,12 +541,54 @@ export function DiagnosisClient({
       setTimeout(() => setToast(null), 3000);
       return;
     }
+    const section = option.stainType === "MOLECULAR" ? "molecular" : option.stainType === "IHC" ? "ihc" : "histology";
+    await fetch("/api/foundation", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        action: "createOrder",
+        caseId,
+        blockId: requestStainsBlock.id,
+        orderType: option.stainType,
+        marker: option.displayLabel,
+        section,
+      }),
+    });
     setToast({ message: "Request sent to Micro. Case is now processing.", type: "success" });
     setTimeout(() => router.push("/diagnosis"), 1500);
   };
 
   const handleConfirmSignature = async () => {
     setSignModalSubmitting(true);
+    if (process.env.NEXT_PUBLIC_DATA_STORE === "local") {
+      const response = await fetch("/api/foundation", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "sign",
+          caseId,
+          clinicalText,
+          macroText,
+          immunoText,
+          molecularText,
+          diagnosisText,
+        }),
+      });
+      const body = await response.json();
+      setSignModalSubmitting(false);
+      setSignModalOpen(false);
+      if (!response.ok) {
+        setToast({ message: body.error ?? "Failed to sign", type: "error" });
+        setTimeout(() => setToast(null), 3000);
+        return;
+      }
+      const message = body.status === "pending_review"
+        ? `Case #${caseId} is waiting for a senior signature.`
+        : `Case #${caseId} signed successfully. Sent to Billing.`;
+      setToast({ message, type: "success" });
+      setTimeout(() => router.push("/diagnosis"), 1500);
+      return;
+    }
     const { error } = await supabase
       .from("cases")
       .update({
@@ -633,11 +626,50 @@ export function DiagnosisClient({
   };
 
   const [pathologistName, setPathologistName] = useState<string | null>(null);
+  const [residentSignature, setResidentSignature] = useState<ReportSignature | null>(null);
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      setPathologistName(localStorage.getItem("currentPathologistName"));
-    }
+    fetch("/api/session")
+      .then((response) => response.json())
+      .then((body) => setPathologistName(body.session?.name ?? null))
+      .catch(() => setPathologistName(null));
   }, [signModalOpen]);
+
+  useEffect(() => {
+    fetch(`/api/foundation?view=report&caseId=${encodeURIComponent(caseId)}`)
+      .then((response) => response.json())
+      .then((body) => {
+        if (!body.data?.resident) {
+          setResidentSignature(null);
+          return;
+        }
+        setResidentSignature({
+          role: "Resident",
+          name: String(body.data.resident),
+          at: body.data.residentAt ? new Date(String(body.data.residentAt)).toLocaleString("en-GB") : "",
+        });
+      })
+      .catch(() => setResidentSignature(null));
+    fetch(`/api/foundation?view=typing&caseId=${encodeURIComponent(caseId)}`)
+      .then((response) => response.json())
+      .then((body) => {
+        if (body.data?.status === "typed" && body.data.text) {
+          setDiagnosisText((current) => (current.trim() ? current : String(body.data.text)));
+        }
+      })
+      .catch(() => undefined);
+  }, [caseId]);
+
+  const confirmFixation = async (marker: string) => {
+    const response = await fetch("/api/foundation", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "fixationCheck", caseId, marker }),
+    });
+    const body = await response.json().catch(() => ({}));
+    const warning = body.data?.warning;
+    if (!warning) return true;
+    return window.confirm(`${warning}\n\nOrder this marker anyway?`);
+  };
 
   const formatReportDate = (d: string | null | undefined) => {
     if (!d) return "—";
@@ -682,6 +714,20 @@ export function DiagnosisClient({
         hour: "2-digit",
         minute: "2-digit",
       }),
+      signatures: [
+        ...(residentSignature ? [residentSignature] : []),
+        {
+          role: "Pathologist",
+          name: reportSigner(pathologistName),
+          at: new Date().toLocaleString("en-GB", {
+            day: "2-digit",
+            month: "short",
+            year: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+        },
+      ],
     });
   };
 
@@ -726,7 +772,9 @@ export function DiagnosisClient({
     }
     y += 4;
     for (const section of report.sections) writeBlock(section.title, section.body);
-    writeBlock("Signed", `${report.signer} — ${report.signedAt}`);
+    for (const signature of report.signatures) {
+      writeBlock(signature.role, `${signature.name} — ${signature.at}`);
+    }
 
     const pageCount = doc.getNumberOfPages();
     for (let page = 1; page <= pageCount; page += 1) {
@@ -812,6 +860,9 @@ export function DiagnosisClient({
           </Button>
         </div>
       </header>
+      <div className="border-b border-zinc-800 px-6 py-2">
+        <CaseHistory caseId={caseData.id} />
+      </div>
 
       {/* Main Content - Split View */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
@@ -1060,6 +1111,12 @@ export function DiagnosisClient({
                     )}
                   </div>
                 </div>
+                <TextBlockPicker
+                  organ={organOf(caseData.specimen_type)}
+                  section="macro"
+                  value={macroText}
+                  onChange={setMacroText}
+                />
                 <Textarea
                   placeholder="Enter macroscopic and microscopic findings..."
                   value={macroText}
@@ -1265,6 +1322,12 @@ export function DiagnosisClient({
                     )}
                   </div>
                 </div>
+                <TextBlockPicker
+                  organ={organOf(caseData.specimen_type)}
+                  section="diagnosis"
+                  value={diagnosisText}
+                  onChange={setDiagnosisText}
+                />
                 <Textarea
                   placeholder="Final diagnosis..."
                   value={diagnosisText}
@@ -1395,8 +1458,13 @@ export function DiagnosisClient({
                     ))}
                     <div className="border-t border-zinc-200 pt-4 text-right">
                       <p className="font-mono text-xs text-zinc-500">{report.footer}</p>
-                      <p className="mt-1 font-serif text-xl italic text-zinc-800">{report.signer}</p>
-                      <p className="text-sm text-zinc-600">{report.signedAt}</p>
+                      {report.signatures.map((signature) => (
+                        <div key={`${signature.role}-${signature.name}`} className="mt-3">
+                          <p className="text-xs uppercase tracking-wider text-zinc-500">{signature.role}</p>
+                          <p className="mt-1 font-serif text-xl italic text-zinc-800">{signature.name}</p>
+                          <p className="text-sm text-zinc-600">{signature.at}</p>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 );

@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import { DueMark } from "@/components/workflow/DueMark";
 import { supabase } from "@/lib/supabase";
 import { NewCaseSheet } from "@/components/workflow/NewCaseSheet";
 import { isReceivedToday } from "@/core/domain/demo-flow";
@@ -46,6 +47,7 @@ interface CaseWithSpecimens {
   clinical_info?: string | null;
   origin?: string | null;
   created_at?: string | null;
+  due_at?: string | null;
   specimens?: SpecimenRow[];
 }
 
@@ -254,7 +256,7 @@ export default function AcceptanceStationPage() {
                         {c.id}
                       </TableCell>
                       <TableCell className="px-6 py-4 font-semibold text-zinc-100">
-                        {c.patient_name}
+                        {c.patient_name} <DueMark dueAt={c.due_at} />
                       </TableCell>
                       <TableCell className="px-6 py-4 text-sm text-zinc-400">
                         {formatDob(c.dob)}

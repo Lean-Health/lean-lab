@@ -36,6 +36,8 @@ yarn-error.log*
 # local demo database
 /data/local-db.json
 /public/local-uploads/
+/data/private-uploads/
+/data/error-log.ndjson
 
 # vercel
 .vercel

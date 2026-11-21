@@ -78,6 +78,16 @@ function calculateAge(dob: string): number | null {
 }
 
 async function getNextCaseId(): Promise<string> {
+  if (process.env.NEXT_PUBLIC_DATA_STORE === "local") {
+    const response = await fetch("/api/foundation", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "nextCaseId" }),
+    });
+    const body = await response.json();
+    if (!response.ok || !body.id) throw new Error(body.error ?? "Could not allocate a case number.");
+    return String(body.id);
+  }
   const year = new Date().getFullYear();
   const { data } = await supabase
     .from("cases")

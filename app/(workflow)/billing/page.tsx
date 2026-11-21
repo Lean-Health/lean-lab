@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import { Receipt, FileText, FileDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
+import { DueMark } from "@/components/workflow/DueMark";
 import type { BillingStatus } from "@/core/domain/case-lifecycle";
 import {
   buildInvoiceLines,
@@ -18,6 +19,7 @@ interface CaseRow {
   billing_status: BillingStatus;
   dob?: string | null;
   created_at: string;
+  due_at?: string | null;
   specimens?: BillableSpecimen[] | null;
 }
 
@@ -66,7 +68,7 @@ export default function BillingPage() {
     const { data, error } = await supabase
       .from("cases")
       .select(
-        "id, patient_name, billing_status, dob, created_at, specimens(label, description, blocks(slides(stain_type)))"
+        "id, patient_name, billing_status, dob, created_at, due_at, specimens(label, description, blocks(slides(stain_type)))"
       )
       .eq("status", "reported")
       .order("created_at", { ascending: false });
@@ -84,8 +86,20 @@ export default function BillingPage() {
     loadCases();
   }, [loadCases]);
 
-  const handlePrepareInvoice = () => {
+  const handlePrepareInvoice = async () => {
     if (!selectedCase) return;
+    if (process.env.NEXT_PUBLIC_DATA_STORE === "local") {
+      const response = await fetch("/api/foundation", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "invoice", caseId: selectedCase.id }),
+      });
+      const body = await response.json();
+      if (response.ok && Array.isArray(body.lines)) {
+        setInvoiceLines(body.lines);
+        return;
+      }
+    }
     setInvoiceLines(buildInvoiceLines(selectedCase.specimens ?? []));
   };
 
@@ -157,7 +171,7 @@ export default function BillingPage() {
                   )}
                 >
                   <p className="font-medium text-zinc-100 truncate">
-                    {c.patient_name}
+                    {c.patient_name} <DueMark dueAt={c.due_at} />
                   </p>
                   <p className="font-mono text-xs text-zinc-400 mt-0.5">
                     {c.id}

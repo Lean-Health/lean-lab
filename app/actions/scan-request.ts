@@ -3,7 +3,7 @@
 import OpenAI from "openai";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { geminiApiKey } from "@/core/ai/gemini-secret";
-import { isAiEnabled } from "@/core/ai/provider";
+import { assertAiHost, isAiEnabled } from "@/core/ai/provider";
 import { chooseScanRoute, GEMINI_SCAN_MODELS, isRetryableGeminiError } from "@/core/domain/demo-flow";
 
 export interface ScannedMedicalData {
@@ -67,6 +67,7 @@ async function scanWithGemini(
 ): Promise<string> {
   const apiKey = geminiApiKey();
   if (!apiKey) throw new Error("Gemini API key is not set");
+  assertAiHost("generativelanguage.googleapis.com");
 
   const genAI = new GoogleGenerativeAI(apiKey);
   let lastError: unknown;
@@ -107,6 +108,7 @@ async function scanWithOpenAI(
 ): Promise<string> {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw new Error("OPENAI_API_KEY is not set");
+  assertAiHost("api.openai.com");
 
   // PDF vision via data URL is unreliable on OpenAI; images are supported.
   if (mimeType === "application/pdf") {

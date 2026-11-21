@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { Inter } from "next/font/google";
 import { LogOut, ArrowRight, Clock, AlertCircle, AlertTriangle, Inbox, TestTube } from "lucide-react";
 import { isCaseUrgent } from "@/core/domain/demo-flow";
+import { DueMark } from "@/components/workflow/DueMark";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
@@ -50,6 +51,7 @@ interface CaseRow {
   specimen_type?: string | null;
   assigned_pathologist?: string | null;
   is_urgent?: boolean;
+  due_at?: string | null;
   specimens?: SpecimenRow[];
 }
 
@@ -109,7 +111,7 @@ export default function DiagnosisIndexPage() {
     setLoading(true);
     const { data, error } = await supabase
       .from("cases")
-      .select("id, patient_name, status, specimen_type, assigned_pathologist, is_urgent, specimens(id, blocks(id, slides(id, stain_type)))")
+      .select("id, patient_name, status, specimen_type, assigned_pathologist, is_urgent, due_at, complexity, specimens(id, blocks(id, slides(id, stain_type)))")
       .eq("assigned_pathologist", currentName)
       .in("status", ["diagnosis_pending", "processing"])
       .order("created_at", { ascending: false });
@@ -128,11 +130,13 @@ export default function DiagnosisIndexPage() {
   }, [loadPathologists]);
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      setCurrentName(stored);
-      setHydrationDone(true);
-    }
+    fetch("/api/session")
+      .then((response) => response.json())
+      .then((body) => {
+        setCurrentName(body.session?.name ?? null);
+        setHydrationDone(true);
+      })
+      .catch(() => setHydrationDone(true));
   }, []);
 
   useEffect(() => {
@@ -162,11 +166,9 @@ export default function DiagnosisIndexPage() {
     window.dispatchEvent(new CustomEvent("currentPathologistNameUpdated"));
   };
 
-  const handleSwitchProfile = () => {
-    localStorage.removeItem(STORAGE_KEY);
-    setCurrentName(null);
-    setSelectedForLogin("");
-    window.dispatchEvent(new CustomEvent("currentPathologistNameUpdated"));
+  const handleSwitchProfile = async () => {
+    await fetch("/api/session", { method: "DELETE" });
+    window.location.href = "/login";
   };
 
   // Loading during hydration
@@ -344,7 +346,7 @@ export default function DiagnosisIndexPage() {
                           </span>
                         </div>
                         <p className="font-medium text-zinc-100">
-                          {c.patient_name}
+                          {c.patient_name} <DueMark dueAt={c.due_at} />
                         </p>
                         <p className="mt-0.5 text-sm text-zinc-400">
                           {c.specimen_type ?? "—"}
@@ -397,7 +399,7 @@ export default function DiagnosisIndexPage() {
                             </span>
                           </div>
                           <p className="font-medium text-zinc-100">
-                            {c.patient_name}
+                            {c.patient_name} <DueMark dueAt={c.due_at} />
                           </p>
                           <p className="mt-0.5 text-sm text-zinc-400">
                             {c.specimen_type ?? "—"}
@@ -448,7 +450,7 @@ export default function DiagnosisIndexPage() {
                           {c.id}
                         </p>
                         <p className="font-medium text-zinc-100">
-                          {c.patient_name}
+                          {c.patient_name} <DueMark dueAt={c.due_at} />
                         </p>
                         <p className="mt-0.5 text-sm text-zinc-400">
                           {c.specimen_type ?? "—"}
@@ -498,7 +500,7 @@ export default function DiagnosisIndexPage() {
                           {c.id}
                         </p>
                         <p className="font-medium text-zinc-400">
-                          {c.patient_name}
+                          {c.patient_name} <DueMark dueAt={c.due_at} />
                         </p>
                         <p className="mt-0.5 text-sm text-zinc-600">
                           {c.specimen_type ?? "—"}

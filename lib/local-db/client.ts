@@ -103,11 +103,22 @@ class LocalQuery implements PromiseLike<LocalResult> {
 }
 
 async function postOp(op: LocalOp): Promise<LocalResult> {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (typeof window === "undefined") {
+    try {
+      const { cookies } = await import("next/headers");
+      const jar = await cookies();
+      const token = jar.get("lean_session")?.value;
+      if (token) headers.cookie = `lean_session=${encodeURIComponent(token)}`;
+    } catch {
+      // Called outside a request.
+    }
+  }
   const url =
     typeof window === "undefined" ? "http://127.0.0.1:3000/api/local-db" : "/api/local-db";
   const response = await fetch(url, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers,
     body: JSON.stringify(op),
   });
   return response.json() as Promise<LocalResult>;
@@ -134,7 +145,7 @@ export function createLocalSupabase() {
             return response.json() as Promise<{ data: { path: string } | null; error: { message: string } | null }>;
           },
           getPublicUrl(path: string) {
-            return { data: { publicUrl: `/local-uploads/${path}` } };
+            return { data: { publicUrl: `/api/files?path=${encodeURIComponent(path)}` } };
           },
         };
       },

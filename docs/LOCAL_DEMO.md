@@ -84,10 +84,62 @@ Constats de la prise de 00:20 :
 - Sur cette prise, la pastille A1-HE ne montrait pas l'image. Le cockpit affiche maintenant la lame sélectionnée dans le panneau de gauche.
 - La mention « Demo price list. Not a real fee schedule. » était sous le dock sur cette prise. Elle est maintenant aussi au-dessus de la facture.
 
+## Phase 2, fondations pour de vraies données
+
+Branche `demo-honest`, toujours sans mise à jour des tickets. Le code couvre les 36 items comme fondation locale. Ce n'est pas un pilote avec de vrais patients. Les comptes synthétiques sont sur l'écran de connexion. Mot de passe commun : `Lean-lab-demo`. Les pathologistes, la résidente et l'admin ont un second facteur. Le code s'affiche après le mot de passe, uniquement tant que `REAL_DATA` n'est pas à 1.
+
+- FLOW-1 : les files du labo, du coordinateur et du bureau se rechargent toutes les 2 secondes.
+- FLOW-2 : le labo a une saisie de scan (pistolet clavier) avec les étapes cut, stained, embedded et out of processor. Le dernier scan « ready » passe le cas en prêt sans clic, s'il n'a plus de commande ouverte.
+- FLOW-3 : une demande IHC, moléculaire ou de coloration crée une commande. Le labo l'accuse réception. Les deux côtés voient le statut.
+- FLOW-4 : le labo a un onglet histologie, IHC et moléculaire.
+- FLOW-5 : le signal « Waiting: IHC Ki67, 2 days » puis « All results back » est calculé sur les commandes.
+- FLOW-6 : la suggestion explique le choix (spécialité, absence, charge pondérée). Trois règles : présent, spécialité, charge. Le bureau montre la raison.
+- FLOW-7 : complexité 1 à 4, défaut selon le prélèvement, modifiable au macro, utilisée comme poids.
+- FLOW-8 : les cas du même patient (nom et date de naissance confirmés, pas de fusion silencieuse) sont listés par `view=history`.
+- FLOW-9 : la résidente ne produit pas de compte rendu final. Le senior contresigne. Le PDF du senior porte son nom.
+- FLOW-10 : « To secretary » envoie le texte à la file de frappe. La secrétaire le marque tapé.
+- FLOW-11 : un lien à jeton, valable 7 jours, sans nom dans l'adresse. La liste dit envoyé et reçu.
+- FLOW-12 : priorité routine, urgent, frozen. L'échéance passe au rouge dans les 20 heures, comme l'exemple 15:00 puis 11:00 le lendemain.
+- FLOW-14 : médiane par étape à partir de l'audit. Les cas sans événement n'entrent pas dans la médiane.
+- FLOW-15 : barres des cas reçus par jour sur le bureau, et charge pondérée par pathologiste.
+- FLOW-16 : annulation avec motif, correction d'identité seulement si elle est confirmée, recoupe via une commande, frozen autorisé de l'accueil vers la lecture, second avis entrant ou sortant.
+- FLOW-17 : alertes « urgent prêt », « résultats revenus », « échéance dans 4 heures ». Le texte porte le numéro de cas.
+- TRACE-1 : étiquette cassette et lame en ZPL téléchargé, avec un QR. Pas de boîte d'impression. Aucune imprimante Zebra n'est branchée.
+- TRACE-2 : un scan d'un autre cas bloque et reste dans l'audit.
+- TRACE-4 : le bureau liste les cassettes déclarées et non incluses.
+- TRACE-5 : heures de fixation, alerte sein hors 6–72 h avant un marqueur HER2, ER, PR ou Ki67.
+- TRACE-6 : non-conformité avec motif, visible dans la liste qualité.
+- SEC-1 : connexion, rôles, TOTP pour pathologiste, résident et admin. Un technicien qui ouvre `/diagnosis` est renvoyé au labo. L'identité n'est plus le nom choisi dans le navigateur.
+- SEC-2 : `/api/local-db` refuse un appel sans session. Les fichiers déposés vont dans `data/private-uploads`. Un lien signé dure 5 minutes. Ce n'est pas encore les politiques Supabase.
+- SEC-3 : les transitions refusées le sont dans la base fichier. Le numéro de cas vient d'un compteur verrouillé. Deux demandes de suite donnent deux numéros.
+- SEC-4 : chaque changement de statut écrit un événement. Modifier ou supprimer cet événement échoue.
+- SEC-5 : le nom et la date de naissance restent stockés, et une ligne patient est créée. Les files technicien et coordinateur ne reçoivent plus le nom.
+- SEC-6 : un compte rendu signé ne peut plus être modifié. La correction est un avenant signé à part.
+- SEC-7 : `REAL_DATA=1` interdit `cloud_demo`. Le mode local ne sort pas du serveur. Le mode EU n'accepte qu'un hôte en `.eu`. La démo synthétique peut encore appeler Gemini.
+- SEC-8 : la dictée du navigateur, qui envoie l'audio à Google dans Chrome, n'est plus appelée. Il n'y a pas de Whisper local : le texte est saisi puis envoyé à la secrétaire.
+- SEC-11 : brouillon dans `docs/SEC-11-data-protection-draft.md`. Pas relu par un juriste.
+- SEC-12 : note de périmètre dans `docs/SEC-12-classification-note.md`. Pas un avis de classification.
+- PROD-1 : photo prise au macro, vers le cas, hors dossier public. Le navigateur du téléphone peut encore proposer d'enregistrer l'image. À vérifier sur un iPhone.
+- PROD-2 : deux blocs de texte (carotte mammaire, polype colique) et la possibilité d'en ajouter.
+- MKT-2 : prix par acte. L'ancienne facture garde ses lignes. La suivante prend le nouveau prix. Le bandeau « Demo price list » reste.
+- ENG-3 : journal local `data/error-log.ndjson`. Pas de projet Supabase de staging, pas de Sentry. Voir `docs/ENG-3-staging.md`.
+- ENG-7 : plan de mesure dans `docs/ENG-7-pilot-measurement.md`. Pas signé par un labo.
+
+## Encore à faire avant un vrai pilote
+
+- Auth Supabase, TOTP sur téléphone, politiques RLS et buckets privés du cloud. La base fichier n'est pas ce verrou.
+- Avis d'un juriste sur le brouillon SEC-11, et avis d'un consultant sur SEC-12.
+- Imprimante d'étiquettes choisie avec un labo, et essai des étiquettes aux solvants.
+- Service de dictée sur le serveur du labo.
+- Projet de staging, surveillance d'erreurs, tests de bout en bout.
+- Les colonnes `patient_name` et `dob` sont encore lues par les rôles autorisés. Elles ne sont pas supprimées.
+
+Pour ouvrir l'app : se connecter. Le parcours filmé le 18 nov. à 01:11 a été fait avant cet écran. Un technicien ne peut plus enchaîner accueil, macro, lecture et facture avec le même compte. Le compte admin le peut. Le compte `lea.novak@lab.local` sert à montrer la double signature.
+
 ## Avant une nouvelle prise
 
 1. Garder `NEXT_PUBLIC_DATA_STORE=local`. Ne pas viser l'ancienne base Supabase.
-2. Ouvrir `/seed` si `data/local-db.json` est vide.
-3. Suivre `docs/DEMO_SCRIPT.md` en choisissant « All cases ».
-4. Ne pas montrer la connexion, l'audit, ni un vrai tarif.
+2. Ouvrir `/seed` si `data/local-db.json` est vide. Le compte admin seulement.
+3. Se connecter. Pour rejouer le parcours complet, utiliser `admin.lab@lab.local`.
+4. Ne pas montrer l'audit ni un vrai tarif. La connexion fait partie du parcours.
 5. Déplacer le widget Xbox avant d'ouvrir un cockpit, pour laisser les boutons du haut visibles.

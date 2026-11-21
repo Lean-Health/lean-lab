@@ -139,6 +139,12 @@ export function MicroClient({
         }))
       );
       setProcessedIds((prev) => new Set(prev).add(slide.id));
+      const zpl = `^XA\n^FO20,20^A0N,28,28^FD${label}^FS\n^FO20,60^A0N,22,22^FD${caseId}^FS\n^FO20,100^BQN,2,4^FDLA,${qrValue}^FS\n^XZ\n`;
+      const blob = new Blob([zpl], { type: "text/plain" });
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = `${label}.zpl`;
+      link.click();
       setToast({ label, qrValue });
       setTimeout(() => setToast(null), 4000);
     },

@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
+import { DueMark } from "@/components/workflow/DueMark";
 import { cn } from "@/lib/utils";
 import {
   Search,
@@ -28,6 +29,7 @@ interface CaseRow {
   status: CaseStatus;
   dob?: string | null;
   assigned_pathologist?: string | null;
+  due_at?: string | null;
 }
 
 function getStatusDisplay(status: CaseStatus): {
@@ -103,7 +105,7 @@ export default function LandingPage() {
     setLoading(true);
     const { data, error } = await supabase
       .from("cases")
-      .select("id, patient_name, status, dob, assigned_pathologist")
+      .select("id, patient_name, status, dob, assigned_pathologist, due_at")
       .or(`id.ilike.%${debouncedTerm}%,patient_name.ilike.%${debouncedTerm}%`)
       .order("created_at", { ascending: false })
       .limit(20);
@@ -180,7 +182,7 @@ export default function LandingPage() {
                       {c.id}
                     </p>
                     <p className="mt-1 text-lg font-semibold text-zinc-100">
-                      {c.patient_name}
+                      {c.patient_name} <DueMark dueAt={c.due_at} />
                     </p>
                     <p className="mt-1 text-sm text-zinc-500">
                       DOB: {formatDob(c.dob)}

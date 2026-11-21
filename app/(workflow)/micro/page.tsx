@@ -16,6 +16,8 @@ import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
 import { Inter } from "next/font/google";
+import { DueMark } from "@/components/workflow/DueMark";
+import { LabScanBar } from "@/components/workflow/LabScanBar";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
@@ -50,6 +52,7 @@ interface CaseRow {
   status: CaseStatus;
   specimen_type: string | null;
   created_at: string;
+  due_at?: string | null;
   assigned_pathologist?: string | null;
   specimens?: SpecimenRow[];
 }
@@ -59,11 +62,11 @@ export default function MicroStationPage() {
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
-  const loadCases = async () => {
-    setLoading(true);
+  const loadCases = async (silent = false) => {
+    if (!silent) setLoading(true);
     const { data, error } = await supabase
       .from("cases")
-      .select("id, patient_name, status, specimen_type, created_at, assigned_pathologist, specimens(id, blocks(id, slides(id, block_id, status)))")
+      .select("id, patient_name, status, specimen_type, created_at, due_at, assigned_pathologist, specimens(id, blocks(id, slides(id, block_id, status)))")
       .in("status", ["macro_done", "processing", "diagnosis_pending"])
       .order("created_at", { ascending: false });
 
@@ -79,6 +82,8 @@ export default function MicroStationPage() {
 
   useEffect(() => {
     loadCases();
+    const timer = setInterval(() => loadCases(true), 2000);
+    return () => clearInterval(timer);
   }, []);
 
   const hasPendingSlide = (c: CaseRow): boolean => {
@@ -141,6 +146,7 @@ export default function MicroStationPage() {
       {/* Main Content */}
       <main className="flex-1 overflow-auto px-8 py-10">
         <div className="mx-auto max-w-5xl space-y-12">
+          <LabScanBar />
           {/* KPI Top Bar */}
           <section className="grid grid-cols-1 gap-6 sm:grid-cols-2">
             <div className={cn(statCardBase, "flex flex-col gap-2")}>
@@ -206,7 +212,7 @@ export default function MicroStationPage() {
                           {c.id}
                         </TableCell>
                         <TableCell className="px-6 py-4 font-medium text-zinc-100">
-                          {c.patient_name}
+                          {c.patient_name || c.id} <DueMark dueAt={c.due_at} />
                         </TableCell>
                         <TableCell className="px-6 py-4 text-sm text-zinc-400">
                           {c.specimen_type ?? "—"}
@@ -287,7 +293,7 @@ export default function MicroStationPage() {
                           {c.id}
                         </TableCell>
                         <TableCell className="px-6 py-3 font-medium text-zinc-400">
-                          {c.patient_name}
+                          {c.patient_name} <DueMark dueAt={c.due_at} />
                         </TableCell>
                         <TableCell className="px-6 py-3 text-sm text-zinc-500">
                           {c.specimen_type ?? "—"}

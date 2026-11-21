@@ -10,6 +10,7 @@ import {
   Users,
   Microscope,
   Receipt,
+  ClipboardList,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -21,6 +22,7 @@ const dockItems = [
   { role: "coordinator", icon: Users, label: "Coord" },
   { role: "pathologist", icon: Microscope, label: "Pathologist" },
   { role: "billing", icon: Receipt, label: "Billing" },
+  { role: "office", icon: ClipboardList, label: "Office" },
 ] as const;
 
 function isRoleActive(role: string, pathname: string): boolean {
@@ -39,6 +41,8 @@ function isRoleActive(role: string, pathname: string): boolean {
       return pathname.startsWith("/diagnosis");
     case "billing":
       return pathname.startsWith("/billing");
+    case "office":
+      return pathname.startsWith("/office");
     default:
       return false;
   }
@@ -62,6 +66,7 @@ export function BottomDock() {
           coordinator: "/coordinator",
           pathologist: "/diagnosis",
           billing: "/billing",
+          office: "/office",
         }[role];
 
         return (

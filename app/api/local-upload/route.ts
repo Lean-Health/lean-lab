@@ -16,7 +16,7 @@ export async function POST(request: Request) {
   if (!(file instanceof File)) {
     return NextResponse.json({ data: null, error: { message: "Missing file" } }, { status: 400 });
   }
-  const destination = path.join(process.cwd(), "public", "local-uploads", safe);
+  const destination = path.join(process.cwd(), "data", "private-uploads", safe);
   await mkdir(path.dirname(destination), { recursive: true });
   await writeFile(destination, Buffer.from(await file.arrayBuffer()));
   return NextResponse.json({ data: { path: safe }, error: null });

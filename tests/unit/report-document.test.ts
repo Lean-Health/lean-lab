@@ -34,7 +34,26 @@ describe("histology report", () => {
       "Conclusion",
     ]);
     expect(report.signer).toBe("Dr. Ada Klein");
+    expect(report.signatures).toEqual([{ role: "Pathologist", name: "Dr. Ada Klein", at: "17/11/2026, 23:00" }]);
     expect(report.footer).toBe("Demonstration report");
+  });
+
+  it("prints the resident and the senior when both have signed", () => {
+    const report = buildReportDocument({
+      patientName: "Synthetic Patient",
+      dob: "01/01/1980",
+      caseId: "2026-0009",
+      received: "18 Nov 2026",
+      specimens: ["A"],
+      diagnosis: "Adenoma",
+      signer: "Dr. Ada Klein",
+      signedAt: "18/11/2026, 16:00",
+      signatures: [
+        { role: "Resident", name: "Dr. Lea Novak", at: "18/11/2026, 15:10" },
+        { role: "Pathologist", name: "Dr. Ada Klein", at: "18/11/2026, 16:00" },
+      ],
+    });
+    expect(report.signatures.map((item) => item.name)).toEqual(["Dr. Lea Novak", "Dr. Ada Klein"]);
   });
 });
 

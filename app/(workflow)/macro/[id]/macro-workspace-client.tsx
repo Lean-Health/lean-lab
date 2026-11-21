@@ -20,9 +20,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
-import { DICTATION_LANG } from "@/lib/dictation";
 import { refineMacroDescriptionAction } from "@/app/actions/ai-polish";
 import { isAiEnabled } from "@/core/ai/provider";
+import { organOf } from "@/core/domain/foundation";
+import { TextBlockPicker } from "@/components/workflow/TextBlockPicker";
 import { Inter } from "next/font/google";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
@@ -184,6 +185,7 @@ export interface MacroWorkspaceData {
   clinical_info?: string | null;
   macroscopic_description?: string | null;
   request_url?: string | null;
+  specimen_type?: string | null;
   specimens?: Specimen[];
 }
 
@@ -272,53 +274,12 @@ export function MacroWorkspaceClient({
   }, []);
 
   const handleToggleDictation = () => {
-    if (typeof window === "undefined") return;
-    const SpeechRecognition =
-      (window as unknown as { SpeechRecognition?: new () => { start: () => void; stop: () => void; lang: string; continuous: boolean; interimResults: boolean; onresult: (e: unknown) => void; onerror: () => void; onend: () => void } }).SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: new () => { start: () => void; stop: () => void; lang: string; continuous: boolean; interimResults: boolean; onresult: (e: unknown) => void; onerror: () => void; onend: () => void } }).webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      alert("Speech recognition is not supported in this browser.");
-      return;
-    }
-    if (isListening) {
-      if (recognitionRef.current) {
-        recognitionRef.current.stop();
-        recognitionRef.current = null;
-      }
-      setIsListening(false);
-      return;
-    }
-    if (recognitionRef.current) {
-      recognitionRef.current.stop();
-      recognitionRef.current = null;
-    }
-    const recognition = new SpeechRecognition();
-    recognition.lang = DICTATION_LANG;
-    recognition.continuous = false;
-    recognition.interimResults = false;
-    recognition.onresult = (event: unknown) => {
-      const e = event as { results: { length: number; [i: number]: { [j: number]: { transcript: string } } }; resultIndex: number };
-      let transcript = "";
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        transcript += e.results[i][0].transcript;
-      }
-      const text = transcript.trim();
-      if (!text) return;
-      setMacroscopicDescription((prev) =>
-        prev ? prev + (prev.endsWith(" ") ? "" : " ") + text : text
-      );
-    };
-    recognition.onerror = () => {
-      setIsListening(false);
-      recognitionRef.current = null;
-    };
-    recognition.onend = () => {
-      setIsListening(false);
-      recognitionRef.current = null;
-    };
-    recognition.start();
-    recognitionRef.current = recognition;
-    setIsListening(true);
+    void fetch("/api/foundation", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "dictate", caseId, text: macroscopicDescription }),
+    });
+    alert("Draft sent to the secretary. Browser speech stays off so audio is not sent to Google.");
   };
 
   const handleAiRefine = async () => {
@@ -518,6 +479,46 @@ export function MacroWorkspaceClient({
             <span className="font-bold text-white">{caseData.patient_name}</span>
             <span className="text-zinc-200">|</span>
             <span className="font-mono font-medium text-white">{caseId}</span>
+            <label className="ml-4 text-xs text-zinc-300">
+              Complexity
+              <select
+                className="ml-2 rounded-md border border-zinc-600 bg-zinc-900 px-2 py-1"
+                defaultValue={String((caseData as { complexity?: number }).complexity ?? 2)}
+                onChange={(event) => {
+                  void fetch("/api/foundation", {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ action: "setComplexity", caseId, score: Number(event.target.value) }),
+                  });
+                }}
+              >
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="3">3</option>
+                <option value="4">4</option>
+              </select>
+            </label>
+            <label className="ml-3 text-xs text-zinc-300">
+              Photo
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="ml-2 text-xs"
+                onChange={async (event) => {
+                  const file = event.target.files?.[0];
+                  if (!file) return;
+                  const upload = await supabase.storage.from("case-files").upload(`${caseId}/${Date.now()}.jpg`, file, { contentType: file.type });
+                  if (upload.data?.path) {
+                    await fetch("/api/foundation", {
+                      method: "POST",
+                      headers: { "content-type": "application/json" },
+                      body: JSON.stringify({ action: "attachPhoto", caseId, path: upload.data.path }),
+                    });
+                  }
+                }}
+              />
+            </label>
             <span className="text-zinc-200">|</span>
             <span className="text-zinc-200">
               DOB: <span className="font-medium text-white">{formatDob(caseData.dob)}</span>
@@ -683,6 +684,12 @@ export function MacroWorkspaceClient({
                   )}
                 </div>
               </div>
+              <TextBlockPicker
+                organ={organOf(caseData.specimen_type)}
+                section="macro"
+                value={macroscopicDescription}
+                onChange={setMacroscopicDescription}
+              />
               <Textarea
                 value={macroscopicDescription}
                 onChange={(e) => setMacroscopicDescription(e.target.value)}
@@ -775,7 +782,7 @@ export function MacroWorkspaceClient({
       {printToast && (
         <div className="fixed bottom-24 left-1/2 z-[110] -translate-x-1/2 flex items-center gap-2 rounded-xl border border-zinc-500 bg-zinc-900 px-6 py-3 text-sm font-medium text-white shadow-xl backdrop-blur-md">
           <Printer className="size-5 animate-pulse text-blue-400" />
-          Cassette label sent to the printer
+          Cassette label downloaded. No printer is connected.
         </div>
       )}
     </div>

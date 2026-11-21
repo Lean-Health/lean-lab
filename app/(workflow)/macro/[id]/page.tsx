@@ -63,6 +63,7 @@ export default async function MacroWorkspacePage({
     clinical_info: (rawCase.clinical_info as string | null) ?? null,
     macroscopic_description: (rawCase.macroscopic_description as string | null) ?? null,
     request_url: (rawCase.request_url as string | null) ?? null,
+    specimen_type: (rawCase.specimen_type as string | null) ?? null,
     specimens: (Array.isArray(rawCase.specimens) ? rawCase.specimens : []).map(
       (s: { id?: string; label?: string; description?: string; blocks?: unknown[] }) => ({
         id: String(s.id ?? ""),

@@ -1,3 +1,6 @@
+import { hidesPatientIdentity, isRole, notificationText } from "@/core/domain/foundation";
+import { guardCaseUpdate } from "@/lib/foundation/apply";
+
 export type Row = Record<string, unknown>;
 
 export interface LocalDatabase {
@@ -7,6 +10,22 @@ export interface LocalDatabase {
   slides: Row[];
   pathologists: Row[];
   doctors: Row[];
+  staff: Row[];
+  patients: Row[];
+  senders: Row[];
+  orders: Row[];
+  reports: Row[];
+  case_events: Row[];
+  attachments: Row[];
+  notifications: Row[];
+  price_items: Row[];
+  invoice_snapshots: Row[];
+  text_blocks: Row[];
+  nonconformities: Row[];
+  deliveries: Row[];
+  scans: Row[];
+  case_counters: Row[];
+  lab_rules: Row[];
 }
 
 export interface LocalOp {
@@ -19,6 +38,7 @@ export interface LocalOp {
   limit: number | null;
   mode: "many" | "single" | "maybe";
   onConflict: string | null;
+  actor?: { id: string; role: string; name: string } | null;
 }
 
 export interface LocalResult {
@@ -47,6 +67,22 @@ export function emptyLocalDatabase(): LocalDatabase {
       created_at: now,
     })),
     doctors: people.map((name) => ({ id: crypto.randomUUID(), name })),
+    staff: [],
+    patients: [],
+    senders: [],
+    orders: [],
+    reports: [],
+    case_events: [],
+    attachments: [],
+    notifications: [],
+    price_items: [],
+    invoice_snapshots: [],
+    text_blocks: [],
+    nonconformities: [],
+    deliveries: [],
+    scans: [],
+    case_counters: [],
+    lab_rules: [],
   };
 }
 
@@ -214,12 +250,61 @@ export function applyLocalOp(db: LocalDatabase, op: LocalOp): LocalResult {
   let rows = table.filter((row) => matches(row, op.filters));
 
   if (op.action === "update") {
+    if (op.table === "case_events") {
+      return { data: null, error: { message: "The audit trail cannot be changed.", details: null, hint: null, code: "42501" } };
+    }
     const patch = (op.payload ?? {}) as Row;
-    for (const row of rows) Object.assign(row, patch);
+    if (op.table === "reports" && rows.some((row) => row.status === "signed")) {
+      return { data: null, error: { message: "A signed report cannot be changed. Add an addendum.", details: null, hint: null, code: "42501" } };
+    }
+    if (op.table === "cases") {
+      for (const row of rows) {
+        const actor = op.actor && isRole(op.actor.role)
+          ? { id: op.actor.id, role: op.actor.role, name: op.actor.name }
+          : null;
+        const refused = guardCaseUpdate(row, patch, actor);
+        if (refused) {
+          return { data: null, error: { message: refused, details: null, hint: null, code: "42501" } };
+        }
+      }
+    }
+    for (const row of rows) {
+      const previous = row.status ? String(row.status) : null;
+      Object.assign(row, patch);
+      if (op.table === "cases" && patch.status && previous !== String(row.status)) {
+        db.case_events.push({
+          id: crypto.randomUUID(),
+          case_id: row.id,
+          actor_id: op.actor?.id ?? null,
+          actor_role: op.actor?.role ?? null,
+          action: "status",
+          from_status: previous,
+          to_status: row.status,
+          reason: patch.cancel_reason ?? null,
+          at: new Date().toISOString(),
+        });
+        if (row.status === "diagnosis_pending" && (row.priority === "urgent" || row.is_urgent)) {
+          db.notifications.push({
+            id: crypto.randomUUID(),
+            audience: "coordinator",
+            case_id: row.id,
+            text: notificationText("urgent_ready", String(row.id)),
+            read: false,
+            created_at: new Date().toISOString(),
+          });
+        }
+      }
+    }
     return { data: null, error: null };
   }
 
   if (op.action === "delete") {
+    if (op.table === "case_events") {
+      return { data: null, error: { message: "The audit trail cannot be deleted.", details: null, hint: null, code: "42501" } };
+    }
+    if (op.table === "reports" && rows.some((row) => row.status === "signed")) {
+      return { data: null, error: { message: "A signed report cannot be deleted.", details: null, hint: null, code: "42501" } };
+    }
     const ids = rows.map((row) => row.id);
     db[op.table] = table.filter((row) => !rows.includes(row));
     cascade(db, op.table, ids);
@@ -239,5 +324,19 @@ export function applyLocalOp(db: LocalDatabase, op: LocalOp): LocalResult {
   }
   if (op.limit != null) rows = rows.slice(0, op.limit);
   const fields = parseFields(op.columns || "*");
-  return finish(rows.map((row) => shape(op.table, row, fields, db)), op);
+  const shaped = rows.map((row) => shape(op.table, row, fields, db));
+  const role = op.actor && isRole(op.actor.role) ? op.actor.role : null;
+  if (role && hidesPatientIdentity(role) && op.table === "cases") {
+    for (const row of shaped) {
+      row.patient_name = null;
+      row.dob = null;
+    }
+  }
+  if (op.table === "staff") {
+    for (const row of shaped) {
+      delete row.password_hash;
+      delete row.totp_secret;
+    }
+  }
+  return finish(shaped, op);
 }

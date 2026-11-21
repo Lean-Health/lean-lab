@@ -1,3 +1,5 @@
+import { aiHostAllowed as hostAllowed } from "@/core/domain/foundation";
+
 export type AiProvider = "none" | "local" | "eu" | "cloud_demo";
 
 /**
@@ -14,4 +16,15 @@ export function getAiProvider(): AiProvider {
 
 export function isAiEnabled(): boolean {
   return getAiProvider() !== "none";
+}
+
+export function realDataMode(): boolean {
+  return process.env.REAL_DATA === "1";
+}
+
+/** Refuses a host that sits outside the configured boundary. */
+export function assertAiHost(host: string): void {
+  if (!hostAllowed(getAiProvider(), host, realDataMode())) {
+    throw new Error("This AI destination is outside the allowed boundary.");
+  }
 }

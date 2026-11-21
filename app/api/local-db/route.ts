@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { isRole, type Role } from "@/core/domain/foundation";
+import { openSession, SESSION_COOKIE } from "@/core/auth/session";
 import { runLocalOp } from "@/lib/local-db/store";
 import type { LocalOp } from "@/lib/local-db/engine";
 
@@ -10,6 +12,13 @@ export async function POST(request: Request) {
     );
   }
   const op = (await request.json()) as LocalOp;
+  delete op.actor;
+  const cookie = request.headers.get("cookie") ?? "";
+  const match = cookie.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${SESSION_COOKIE}=`));
+  const session = await openSession(match ? decodeURIComponent(match.slice(SESSION_COOKIE.length + 1)) : null);
+  if (session && isRole(session.role)) {
+    op.actor = { id: session.id, role: session.role as Role, name: session.name };
+  }
   const result = await runLocalOp(op);
   return NextResponse.json(result);
 }

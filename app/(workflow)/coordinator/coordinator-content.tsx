@@ -12,6 +12,7 @@ import {
   CASE_STATUS_LABELS,
   normalizeStatus,
 } from "@/core/domain/case-lifecycle";
+import { DueMark } from "@/components/workflow/DueMark";
 import {
   averageAgeOfOpenCases,
   bottleneck as findBottleneck,
@@ -41,6 +42,7 @@ interface CaseRow {
   dob?: string | null;
   created_at?: string | null;
   is_urgent?: boolean | null;
+  due_at?: string | null;
 }
 
 function formatDob(dob: string | null | undefined): string {
@@ -102,11 +104,11 @@ export function CoordinatorContent() {
     setPathologists((data ?? []) as Pathologist[]);
   }, []);
 
-  const loadCases = async () => {
-    setLoading(true);
+  const loadCases = async (silent = false) => {
+    if (!silent) setLoading(true);
     const { data, error } = await supabase
       .from("cases")
-      .select("id, patient_name, status, specimen_type, assigned_pathologist, dob, created_at, is_urgent")
+      .select("id, patient_name, status, specimen_type, assigned_pathologist, dob, created_at, is_urgent, due_at, complexity")
       .order("created_at", { ascending: false });
 
     if (error) {
@@ -121,6 +123,8 @@ export function CoordinatorContent() {
 
   useEffect(() => {
     loadCases();
+    const timer = setInterval(() => loadCases(true), 2000);
+    return () => clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -437,7 +441,7 @@ export function CoordinatorContent() {
                       >
                         <div className="min-w-0 shrink">
                           <p className="font-medium text-zinc-100">
-                            {c.patient_name}
+                            {c.patient_name || c.id} <DueMark dueAt={c.due_at} />
                           </p>
                           <p className="font-mono text-sm text-zinc-500">
                             {c.id}
@@ -508,7 +512,7 @@ export function CoordinatorContent() {
                               {c.id}
                             </p>
                             <p className="font-medium text-zinc-100">
-                              {c.patient_name}
+                              {c.patient_name || c.id} <DueMark dueAt={c.due_at} />
                             </p>
                           </div>
                           <div className="flex flex-wrap items-center gap-3 text-sm text-zinc-400">
@@ -822,7 +826,7 @@ export function CoordinatorContent() {
                         return (
                           <tr key={c.id} className="border-b border-zinc-700/60 transition-colors hover:bg-zinc-800/30">
                             <td className="px-6 py-4 font-mono text-sm text-zinc-300">{c.id}</td>
-                            <td className="px-6 py-4 font-medium text-zinc-100">{c.patient_name}</td>
+                            <td className="px-6 py-4 font-medium text-zinc-100">{c.patient_name || c.id} <DueMark dueAt={c.due_at} /></td>
                             <td className="px-6 py-4">
                               <span className={cn(
                                 "inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium",

@@ -2,11 +2,12 @@
 
 import OpenAI from "openai";
 import { geminiApiKey } from "@/core/ai/gemini-secret";
-import { isAiEnabled } from "@/core/ai/provider";
+import { assertAiHost, isAiEnabled } from "@/core/ai/provider";
 
 export async function polishTextAction(text: string) {
   if (!isAiEnabled()) return text;
 
+  assertAiHost("api.openai.com");
   const apiKey = process.env.OPENAI_API_KEY;
 
   if (!apiKey) {
@@ -58,6 +59,7 @@ Output VIETATO: "Nevo con caratteri di atipia, margini indenni." (margini invent
 }
 
 async function refineWithOpenAI(text: string): Promise<string> {
+  assertAiHost("api.openai.com");
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) {
     console.error("OPENAI_API_KEY not configured for macro refine fallback.");
@@ -92,6 +94,7 @@ ${text}`;
 
   if (googleKey) {
     try {
+      assertAiHost("generativelanguage.googleapis.com");
       const { GoogleGenerativeAI } = await import("@google/generative-ai");
       const { GEMINI_SCAN_MODELS, isRetryableGeminiError } = await import("@/core/domain/demo-flow");
       const genAI = new GoogleGenerativeAI(googleKey);
