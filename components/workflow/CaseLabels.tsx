@@ -15,7 +15,7 @@ export function CaseLabels({ labels }: { labels: CaseLabel[] }) {
   return (
     <section className="space-y-2" aria-label="Labels on this case">
       <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Labels on this case</h3>
-      <div className="flex gap-2 overflow-x-auto pb-1">
+      <div className="flex flex-wrap gap-2 pb-1">
         {labels.map((item) => (
           <div
             key={`${item.kind}-${item.value}`}
