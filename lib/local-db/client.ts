@@ -103,22 +103,31 @@ class LocalQuery implements PromiseLike<LocalResult> {
 }
 
 async function postOp(op: LocalOp): Promise<LocalResult> {
-  const headers: Record<string, string> = { "content-type": "application/json" };
   if (typeof window === "undefined") {
+    const { openSession } = await import("@/core/auth/session");
+    const { isRole } = await import("@/core/domain/foundation");
+    const { runLocalOp } = await import("@/lib/local-db/store");
+    const { storeFailure } = await import("@/lib/data-mode");
+    delete op.actor;
     try {
       const { cookies } = await import("next/headers");
-      const jar = await cookies();
-      const token = jar.get("lean_session")?.value;
-      if (token) headers.cookie = `lean_session=${encodeURIComponent(token)}`;
+      const token = (await cookies()).get("lean_session")?.value ?? null;
+      const session = await openSession(token);
+      if (session && isRole(session.role)) {
+        op.actor = { id: session.id, role: session.role, name: session.name };
+      }
     } catch {
       // Called outside a request.
     }
+    try {
+      return await runLocalOp(op);
+    } catch (error) {
+      return { data: null, error: { message: storeFailure(error), details: null, hint: null, code: null } };
+    }
   }
-  const url =
-    typeof window === "undefined" ? "http://127.0.0.1:3000/api/local-db" : "/api/local-db";
-  const response = await fetch(url, {
+  const response = await fetch("/api/local-db", {
     method: "POST",
-    headers,
+    headers: { "content-type": "application/json" },
     body: JSON.stringify(op),
   });
   return response.json() as Promise<LocalResult>;
