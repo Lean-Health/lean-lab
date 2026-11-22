@@ -25,6 +25,7 @@ import { ensureAiAccess } from "@/components/workflow/AiGate";
 import { isAiEnabled } from "@/core/ai/provider";
 import { organOf } from "@/core/domain/foundation";
 import { TextBlockPicker } from "@/components/workflow/TextBlockPicker";
+import { GrossCamera } from "@/components/workflow/GrossCamera";
 import { Inter } from "next/font/google";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
@@ -490,27 +491,7 @@ export function MacroWorkspaceClient({
                 <option value="4">4</option>
               </select>
             </label>
-            <label className="ml-3 text-xs text-zinc-300">
-              Photo
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                className="ml-2 text-xs"
-                onChange={async (event) => {
-                  const file = event.target.files?.[0];
-                  if (!file) return;
-                  const upload = await supabase.storage.from("case-files").upload(`${caseId}/${Date.now()}.jpg`, file, { contentType: file.type });
-                  if (upload.data?.path) {
-                    await fetch("/api/foundation", {
-                      method: "POST",
-                      headers: { "content-type": "application/json" },
-                      body: JSON.stringify({ action: "attachPhoto", caseId, path: upload.data.path }),
-                    });
-                  }
-                }}
-              />
-            </label>
+            <GrossCamera caseId={caseId} />
             <span className="text-zinc-200">|</span>
             <span className="text-zinc-200">
               DOB: <span className="font-medium text-white">{formatDob(caseData.dob)}</span>

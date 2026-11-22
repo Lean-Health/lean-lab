@@ -283,4 +283,17 @@ describe("phase 2 foundations", () => {
     expect(mayaBlocks.map((row) => row.title)).toContain("Colon polyp");
     expect(mayaBlocks.map((row) => row.title)).not.toContain("Ada colon");
   });
+
+  it("keeps a gross photo on the case and returns a short-lived link", () => {
+    const db = emptyLocalDatabase();
+    ensureFoundation(db, now);
+    db.cases.push({ id: "2026-0099", status: "registered" });
+    const saved = applyFoundation(db, { action: "attachPhoto", caseId: "2026-0099", path: "2026-0099/1.jpg" }, tech, now);
+    expect(saved.ok).toBe(true);
+    if (!saved.ok) return;
+    expect(String(saved.data && typeof saved.data === "object" && "url" in saved.data ? saved.data.url : "")).toContain("/api/files?path=");
+    const photos = foundationView(db, "photos", new URLSearchParams({ caseId: "2026-0099" }), tech, now) as { url: string }[];
+    expect(photos).toHaveLength(1);
+    expect(photos[0]?.url).toContain("2026-0099");
+  });
 });

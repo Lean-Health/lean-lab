@@ -1,4 +1,5 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "crypto";
+import { signedFileUrl } from "@/core/auth/file-link";
 import { assertTransition } from "@/core/domain/case-lifecycle";
 import {
   can,
@@ -748,7 +749,8 @@ export function applyFoundation(db: LocalDatabase, body: FoundationRequest, acto
       created_at: now.toISOString(),
     });
     event(db, actor, String(body.caseId), "photo", null, null);
-    return { ok: true, data: { saved: true } };
+    const path = String(body.path ?? "");
+    return { ok: true, data: { saved: true, id: db.attachments.at(-1)?.id ?? null, url: signedFileUrl(path) } };
   }
 
   if (action === "label") {
@@ -927,7 +929,9 @@ export function foundationView(db: LocalDatabase, view: string, query: URLSearch
     return db.reports.filter((row) => row.case_id === query.get("caseId"));
   }
   if (view === "photos") {
-    return db.attachments.filter((row) => row.case_id === query.get("caseId") && row.kind === "gross_photo");
+    return db.attachments
+      .filter((row) => row.case_id === query.get("caseId") && row.kind === "gross_photo")
+      .map((row) => ({ id: row.id, path: row.path, url: signedFileUrl(String(row.path ?? "")) }));
   }
   return [];
 }
