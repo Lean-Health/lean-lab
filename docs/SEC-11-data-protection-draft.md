@@ -15,7 +15,7 @@ Data categories: case number, specimen and stain, report text, gross photographs
 - Append-only audit events. Signed report rows cannot be updated.
 - Uploaded request files are no longer written into the public web folder. A file link lasts five minutes, or the person must be signed in.
 - AI calls to Google or OpenAI are refused when `REAL_DATA=1`. The demonstration provider stays available only for synthetic data.
-- Browser speech recognition is not used. Dictation text is typed and queued inside the lab.
+- The microphone uses the browser speech engine only when `REAL_DATA` is not set. The audio is not stored. With real records the microphone stays off, and typed text is still queued inside the lab.
 - Alerts contain the case number, not a name.
 - Error logs store a short message and the screen path.
 

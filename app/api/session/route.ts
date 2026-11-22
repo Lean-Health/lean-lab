@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { isRole } from "@/core/domain/foundation";
 import { clearedSessionCookie, openSession, rejectsFallbackSecret, sealSession, SESSION_COOKIE, sessionCookieHeader } from "@/core/auth/session";
 import { storeFailure, usesFoundationApi } from "@/lib/data-mode";
+import { speechRecognitionAllowed } from "@/lib/dictation";
 import { currentDemoCode, findAccount, passwordAndTotpOk } from "@/lib/foundation/apply";
 import { mutateLocal } from "@/lib/local-db/store";
 
@@ -10,7 +11,13 @@ export async function GET(request: Request) {
   if (!session || !isRole(session.role)) {
     return NextResponse.json({ session: null });
   }
-  return NextResponse.json({ session: { name: session.name, role: session.role } });
+  return NextResponse.json({
+    session: {
+      name: session.name,
+      role: session.role,
+      speech: speechRecognitionAllowed(process.env.REAL_DATA === "1"),
+    },
+  });
 }
 
 export async function POST(request: Request) {

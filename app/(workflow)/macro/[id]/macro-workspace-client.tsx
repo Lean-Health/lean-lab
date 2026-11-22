@@ -27,6 +27,7 @@ import { organOf } from "@/core/domain/foundation";
 import { TextBlockPicker } from "@/components/workflow/TextBlockPicker";
 import { GrossCamera } from "@/components/workflow/GrossCamera";
 import { CaseLabels } from "@/components/workflow/CaseLabels";
+import { useFieldDictation } from "@/components/workflow/use-dictation";
 import { renderQrSvg } from "@/components/workflow/render-qr";
 import { blockCode, collectCaseLabels, slideCode } from "@/lib/case-labels";
 import { Inter } from "next/font/google";
@@ -273,14 +274,15 @@ export function MacroWorkspaceClient({
     return () => clearTimeout(timer);
   }, [macroscopicDescription, caseData.macroscopic_description, saveMacroscopic]);
 
-  const handleToggleDictation = () => {
+  const [dictationNote, setDictationNote] = useState<string | null>(null);
+  const { listeningField, notice, toggle: toggleDictation } = useFieldDictation((text) => {
     void fetch("/api/foundation", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "dictate", caseId, text: macroscopicDescription }),
+      body: JSON.stringify({ action: "dictate", caseId, text }),
     });
-    alert("Draft sent to the secretary.");
-  };
+    setDictationNote("Draft sent to the secretary.");
+  });
 
   const handleAiRefine = async () => {
     if (!macroscopicDescription.trim()) return;
@@ -640,13 +642,19 @@ export function MacroWorkspaceClient({
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={handleToggleDictation}
-                    className="group relative inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-zinc-200 transition-all hover:bg-zinc-800/80 hover:text-white"
-                    title="Send the draft to the secretary"
+                    onClick={() => void toggleDictation("macro", macroscopicDescription, setMacroscopicDescription)}
+                    className={cn(
+                      "group relative inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-zinc-200 transition-all hover:bg-zinc-800/80 hover:text-white",
+                      listeningField === "macro" && "text-red-400"
+                    )}
+                    title="Dictate the description"
                   >
-                    <Mic className="size-3.5" />
-                    Dictate
+                    <Mic className={cn("size-3.5", listeningField === "macro" && "animate-pulse text-red-400")} />
+                    {listeningField === "macro" ? "Listening" : "Dictate"}
                   </button>
+                  {(notice || dictationNote) && (
+                    <span className="text-xs text-zinc-300">{notice || dictationNote}</span>
+                  )}
                   {aiEnabled && (
                     <button
                       type="button"

@@ -27,6 +27,7 @@ import { reportSigner, stainsForRequest } from "@/core/domain/demo-flow";
 import { organOf } from "@/core/domain/foundation";
 import { buildReportDocument, type ReportDocument, type ReportSignature } from "@/core/domain/report-document";
 import { CaseHistory } from "@/components/workflow/CaseHistory";
+import { useFieldDictation } from "@/components/workflow/use-dictation";
 import { TextBlockPicker } from "@/components/workflow/TextBlockPicker";
 import { ensureAiAccess } from "@/components/workflow/AiGate";
 import { CaseLabels } from "@/components/workflow/CaseLabels";
@@ -173,8 +174,6 @@ export function DiagnosisClient({
   const [diagnosisText, setDiagnosisText] = useState(
     caseData.diagnosis_text ?? ""
   );
-  const [activeField, setActiveField] = useState<FieldKey | null>(null);
-  const [isListening, setIsListening] = useState(false);
   const [isPolishing, setIsPolishing] = useState(false);
   const [polishTarget, setPolishTarget] = useState<FieldKey | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -182,7 +181,6 @@ export function DiagnosisClient({
     message: string;
     type: "success" | "error";
   } | null>(null);
-  const recognitionRef = useRef<{ stop: () => void } | null>(null);
   const saveRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const editorPanelRef = useRef<HTMLDivElement>(null);
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
@@ -331,45 +329,35 @@ export function DiagnosisClient({
     };
   }, [saveAllFields]);
 
-  useEffect(() => {
-    return () => {
-      if (recognitionRef.current?.stop) {
-        recognitionRef.current.stop();
-      }
-    };
-  }, []);
-
-  const startDictation = (field: FieldKey) => {
-    const text =
-      field === "macro" ? macroText : field === "immuno" ? immunoText : field === "molecular" ? molecularText : diagnosisText;
+  const { listeningField, notice, toggle: toggleDictation, clearNotice } = useFieldDictation((text) => {
     void fetch("/api/foundation", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ action: "dictate", caseId, text }),
     }).then(() => {
-      setToast({
-        message: "Draft sent to the secretary.",
-        type: "success",
-      });
+      setToast({ message: "Draft sent to the secretary.", type: "success" });
       setTimeout(() => setToast(null), 6500);
     });
-  };
+  });
+  const isListening = listeningField !== null;
+  const activeField = listeningField as FieldKey | null;
 
-  const stopDictation = () => {
-    if (recognitionRef.current) {
-      recognitionRef.current.stop();
-      recognitionRef.current = null;
-    }
-    setIsListening(false);
-    setActiveField(null);
+  useEffect(() => {
+    if (!notice) return;
+    setToast({ message: notice, type: "error" });
+    clearNotice();
+  }, [notice, clearNotice]);
+
+  const applyDictation = (field: FieldKey, value: string) => {
+    if (field === "macro") setMacroText(value);
+    else if (field === "immuno") setImmunoText(value);
+    else if (field === "molecular") setMolecularText(value);
+    else setDiagnosisText(value);
   };
 
   const handleToggleDictation = (field: FieldKey) => {
-    if (isListening && activeField === field) {
-      stopDictation();
-    } else {
-      startDictation(field);
-    }
+    const text = field === "macro" ? macroText : field === "immuno" ? immunoText : field === "molecular" ? molecularText : diagnosisText;
+    void toggleDictation(field, text, (value) => applyDictation(field, value));
   };
 
   const handleSaveNow = async () => {
@@ -1091,7 +1079,7 @@ export function DiagnosisClient({
                             "animate-pulse text-red-500"
                         )}
                       />
-                      Dictate
+                      {activeField === "macro" ? "Listening" : "Dictate"}
                     </button>
                     {aiEnabled && (
                       <button
@@ -1171,7 +1159,7 @@ export function DiagnosisClient({
                               "animate-pulse text-red-500"
                           )}
                         />
-                        Dictate
+                        {activeField === "immuno" ? "Listening" : "Dictate"}
                       </button>
                       {aiEnabled && (
                         <button
@@ -1246,7 +1234,7 @@ export function DiagnosisClient({
                               "animate-pulse text-red-500"
                           )}
                         />
-                        Dictate
+                        {activeField === "molecular" ? "Listening" : "Dictate"}
                       </button>
                       {aiEnabled && (
                         <button
@@ -1300,7 +1288,7 @@ export function DiagnosisClient({
                             "animate-pulse text-red-500"
                         )}
                       />
-                      Dictate
+                      {activeField === "diagnosis" ? "Listening" : "Dictate"}
                     </button>
                     {aiEnabled && (
                       <button
