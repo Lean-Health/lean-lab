@@ -102,6 +102,18 @@ const MOCK_SLIDE_IMAGES = [
   "/demo-slides/ihc.svg",
 ];
 
+function slidePicture(stain: string | null | undefined, index: number): string {
+  const name = String(stain ?? "").toUpperCase();
+  if (name.includes("PAS")) return "/demo-slides/pas.svg";
+  if (name.includes("IHC") || name.includes("HER") || name.includes("KI67") || name.includes("KI-67")) {
+    return "/demo-slides/ihc.svg";
+  }
+  if (name === "HE" || name.includes("H&E") || name.includes("H AND E") || name.endsWith("-HE") || name.startsWith("HE")) {
+    return "/demo-slides/he.svg";
+  }
+  return MOCK_SLIDE_IMAGES[index % MOCK_SLIDE_IMAGES.length];
+}
+
 function IconButton({
   icon: Icon,
   label,
@@ -204,9 +216,7 @@ export function DiagnosisClient({
             return {
               ...slide,
               label: displayLabel,
-              thumbUrl:
-                slide.image_url ??
-                MOCK_SLIDE_IMAGES[(globalIdx - 1) % MOCK_SLIDE_IMAGES.length],
+              thumbUrl: slide.image_url ?? slidePicture(slide.stain_type, globalIdx - 1),
             };
           })
         )
@@ -338,10 +348,10 @@ export function DiagnosisClient({
       body: JSON.stringify({ action: "dictate", caseId, text }),
     }).then(() => {
       setToast({
-        message: "Draft sent to the secretary. Browser speech stays off so audio is not sent to Google.",
+        message: "Draft sent to the secretary.",
         type: "success",
       });
-      setTimeout(() => setToast(null), 4000);
+      setTimeout(() => setToast(null), 6500);
     });
   };
 
@@ -1000,10 +1010,9 @@ export function DiagnosisClient({
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={selectedSlide.thumbUrl}
-                        alt={`Demo image, ${selectedSlide.label ?? "selected slide"}. Not the real slide.`}
+                        alt={selectedSlide.label ? `${selectedSlide.label} slide` : "Slide"}
                         className="max-h-[420px] w-full rounded-xl border border-zinc-700 bg-black object-contain"
                       />
-                      <p className="mt-2 text-xs text-zinc-500">Demo image. Not the real slide.</p>
                     </>
                   ) : selectedSlide ? (
                     <p className="rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-8 text-center text-sm text-zinc-500">

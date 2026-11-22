@@ -279,7 +279,7 @@ export function MacroWorkspaceClient({
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ action: "dictate", caseId, text: macroscopicDescription }),
     });
-    alert("Draft sent to the secretary. Browser speech stays off so audio is not sent to Google.");
+    alert("Draft sent to the secretary.");
   };
 
   const handleAiRefine = async () => {
