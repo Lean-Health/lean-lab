@@ -9,7 +9,10 @@ export function useFieldDictation(onSent: (text: string) => void) {
   const sessionRef = useRef<{ stop: () => void } | null>(null);
   const textRef = useRef("");
   const sentRef = useRef(onSent);
-  sentRef.current = onSent;
+
+  useEffect(() => {
+    sentRef.current = onSent;
+  }, [onSent]);
 
   useEffect(() => () => sessionRef.current?.stop(), []);
 
