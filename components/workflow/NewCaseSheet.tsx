@@ -376,20 +376,23 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
     [runScan]
   );
 
-  const openDemoForm = useCallback(
-    async (href: string) => {
-      const response = await fetch(href);
-      if (!response.ok) {
-        alert("The synthetic form could not be opened.");
-        return;
-      }
-      const blob = await response.blob();
-      const filename = href.split("/").pop() || "request.pdf";
-      const type = filename.endsWith(".svg") ? "image/svg+xml" : blob.type || "application/pdf";
-      await runScan(new File([blob], filename, { type }), href);
-    },
-    [runScan]
-  );
+  const openDemoForm = useCallback((href: string) => {
+    const known = DEMO_REQUEST_FORMS.find((form) => form.href === href);
+    if (!known) {
+      alert("The synthetic form could not be opened.");
+      return;
+    }
+    const parts = known.patient.trim().split(/\s+/);
+    setName(parts[0] ?? "");
+    setSurname(parts.slice(1).join(" "));
+    setDob(known.dob);
+    setSpecimenType(specimenChoice(known.specimen));
+    setClinicalNotes(known.clinical);
+    setReferringDoctor(known.prescriber);
+    setRequestUrl(href);
+    setScanToast(true);
+    window.setTimeout(() => setScanToast(false), 3000);
+  }, []);
 
   const handlePdfUpload = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
