@@ -44,7 +44,7 @@ export function buildReportDocument(input: {
 }): ReportDocument {
   const signatures = input.signatures?.filter((item) => item.name.trim()) ?? [];
   return {
-    title: "Lean Lab histology report",
+    title: "Histology report",
     identity: [
       `Patient: ${input.patientName}`,
       `Date of birth: ${input.dob}`,
@@ -68,6 +68,6 @@ export function buildReportDocument(input: {
     signer: input.signer,
     signedAt: input.signedAt,
     signatures: signatures.length > 0 ? signatures : [{ role: "Pathologist", name: input.signer, at: input.signedAt }],
-    footer: "Demonstration report",
+    footer: "Signed report",
   };
 }

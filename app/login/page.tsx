@@ -118,7 +118,7 @@ function LoginForm() {
           )}
           {demoCode && (
             <p className="mt-3 text-sm text-zinc-300">
-              Demonstration code: {demoCode}. A real laboratory shows this only on the phone.
+              Demonstration code: {demoCode}
             </p>
           )}
           {error && <p className="mt-3 text-sm text-red-300">{error}</p>}

@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
 import QRCode from "react-qr-code";
+import { CaseLabels } from "@/components/workflow/CaseLabels";
+import { collectCaseLabels, slideCode } from "@/lib/case-labels";
 import { Inter } from "next/font/google";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
@@ -24,12 +26,14 @@ interface Block {
   id: string;
   label: string;
   specimen_id: string;
+  qr_code_string?: string | null;
   slides?: Slide[];
 }
 
 interface Specimen {
   id: string;
   label: string;
+  qr_code_string?: string | null;
   blocks?: Block[];
 }
 
@@ -111,11 +115,11 @@ export function MicroClient({
   const handlePrintProcess = useCallback(
     async (slide: Slide, blockLabel: string) => {
       const label = slide.label ?? `${blockLabel}-${slide.stain_type}`;
-      const qrValue = slide.qr_code_string ?? `${caseId}-${label}`;
+      const qrValue = slide.qr_code_string?.trim() || slideCode(caseId, label);
 
       const { error } = await supabase
         .from("slides")
-        .update({ status: "ready" })
+        .update({ status: "ready", qr_code_string: qrValue })
         .eq("id", slide.id);
 
       if (error) {
@@ -192,6 +196,9 @@ export function MicroClient({
 
         {/* Main - Slide Checklist */}
         <section className="flex-1 overflow-auto p-6">
+          <div className="mb-6">
+            <CaseLabels labels={collectCaseLabels(caseId, specimens)} />
+          </div>
           <h2 className="mb-4 text-lg font-bold text-zinc-200">
             Slide Checklist
           </h2>
@@ -239,13 +246,18 @@ export function MicroClient({
                                 key={slide.id}
                                 className="flex items-center justify-between gap-4 rounded-lg border border-zinc-600 bg-zinc-900/50 px-4 py-3"
                               >
-                                <span
-                                  className={cn(
-                                    "inline-flex items-center rounded-lg px-3 py-1.5 text-sm font-medium",
-                                    slideBadgeClasses(slide.stain_type)
-                                  )}
-                                >
-                                  {displayLabel}
+                                <span className="flex flex-col gap-1">
+                                  <span
+                                    className={cn(
+                                      "inline-flex w-fit items-center rounded-lg px-3 py-1.5 text-sm font-medium",
+                                      slideBadgeClasses(slide.stain_type)
+                                    )}
+                                  >
+                                    {displayLabel}
+                                  </span>
+                                  <span className="font-mono text-[11px] text-zinc-500">
+                                    {slide.qr_code_string?.trim() || slideCode(caseId, displayLabel)}
+                                  </span>
                                 </span>
                                 {isReady ? (
                                   <Button

@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "fs/promises";
+import { copyFile, mkdir, open, readFile, rm, writeFile } from "fs/promises";
 import path from "path";
 import { dataBackend } from "@/lib/data-mode";
 import { ensureFoundation } from "@/lib/foundation/apply";
@@ -15,7 +15,9 @@ async function readDatabase(): Promise<LocalDatabase> {
     const parsed = JSON.parse(text) as LocalDatabase;
     ensureFoundation(parsed);
     return parsed;
-  } catch {
+  } catch (error) {
+    const missing = error instanceof Error && "code" in error && (error as { code?: string }).code === "ENOENT";
+    if (!missing) throw error;
     const created = emptyLocalDatabase();
     ensureFoundation(created);
     await writeDatabase(created);
@@ -25,17 +27,41 @@ async function readDatabase(): Promise<LocalDatabase> {
 
 async function writeDatabase(db: LocalDatabase) {
   await mkdir(path.dirname(filePath), { recursive: true });
-  await writeFile(filePath, JSON.stringify(db, null, 2));
+  const temp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  await writeFile(temp, JSON.stringify(db));
+  await copyFile(temp, filePath);
+  await rm(temp, { force: true });
+}
+
+async function withLock<T>(fn: () => Promise<T>): Promise<T> {
+  const lock = `${filePath}.lock`;
+  const started = Date.now();
+  for (;;) {
+    try {
+      const handle = await open(lock, "wx");
+      try {
+        return await fn();
+      } finally {
+        await handle.close();
+        await rm(lock, { force: true });
+      }
+    } catch (error) {
+      const code = error instanceof Error && "code" in error ? (error as { code?: string }).code : "";
+      if (code !== "EEXIST") throw error;
+      if (Date.now() - started > 15000) await rm(lock, { force: true });
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
 }
 
 export function mutateLocal<T>(fn: (db: LocalDatabase) => T): Promise<T> {
   if (dataBackend() === "postgres") return mutatePostgres(fn);
-  const job = queue.then(async () => {
+  const job = queue.then(() => withLock(async () => {
     const db = await readDatabase();
     const result = fn(db);
     await writeDatabase(db);
     return result;
-  });
+  }));
   queue = job.then(
     () => undefined,
     () => undefined
@@ -45,12 +71,12 @@ export function mutateLocal<T>(fn: (db: LocalDatabase) => T): Promise<T> {
 
 export function runLocalOp(op: LocalOp): Promise<LocalResult> {
   if (dataBackend() === "postgres") return runPostgresOp(op);
-  const job = queue.then(async () => {
+  const job = queue.then(() => withLock(async () => {
     const db = await readDatabase();
     const result = applyLocalOp(db, op);
     await writeDatabase(db);
     return result;
-  });
+  }));
   queue = job.then(
     () => undefined,
     () => undefined

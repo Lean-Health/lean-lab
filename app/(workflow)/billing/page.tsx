@@ -63,6 +63,7 @@ export default function BillingPage() {
   const [selectedCase, setSelectedCase] = useState<CaseRow | null>(null);
   const [invoiceLines, setInvoiceLines] = useState<InvoiceLine[] | null>(null);
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
+  const [labName, setLabName] = useState("Laboratory");
 
   const loadCases = useCallback(async () => {
     setLoading(true);
@@ -89,6 +90,15 @@ export default function BillingPage() {
     }, 0);
     return () => window.clearTimeout(first);
   }, [loadCases]);
+
+  useEffect(() => {
+    fetch("/api/lab")
+      .then((response) => response.json())
+      .then((body) => {
+        if (typeof body.name === "string" && body.name.trim()) setLabName(body.name.trim());
+      })
+      .catch(() => undefined);
+  }, []);
 
   const handlePrepareInvoice = async () => {
     if (!selectedCase) return;
@@ -213,9 +223,6 @@ export default function BillingPage() {
           ) : invoiceLines ? (
             <div className="flex flex-col items-center print:block">
               {/* Download PDF Button - hidden in print */}
-              <p className="mb-4 w-full max-w-2xl rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm text-amber-200 print:hidden">
-                Demo price list. Not a real fee schedule.
-              </p>
               <div className="w-full max-w-2xl mb-6 print:hidden flex justify-end">
                 <button
                   type="button"
@@ -235,7 +242,7 @@ export default function BillingPage() {
                     PATHOLOGY LAB INVOICE
                   </h1>
                   <p className="text-sm text-zinc-600 mt-1">
-                    LeanLab Systems
+                    {labName}
                   </p>
                   <div className="flex justify-between mt-4 text-sm text-zinc-600">
                     <span>Date: {formatDate(new Date().toISOString())}</span>
@@ -283,10 +290,7 @@ export default function BillingPage() {
                 </table>
 
                 {/* Total */}
-                <div className="mt-8 pt-6 border-t-2 border-zinc-800 flex items-end justify-between">
-                  <p className="text-xs text-zinc-500">
-                    Demo price list. Not a real fee schedule.
-                  </p>
+                <div className="mt-8 pt-6 border-t-2 border-zinc-800 flex items-end justify-end">
                   <div className="text-right">
                     <span className="text-sm font-medium text-zinc-600">Total</span>
                     <p className="text-2xl font-bold text-zinc-900 mt-1">

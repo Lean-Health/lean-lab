@@ -29,6 +29,8 @@ import { buildReportDocument, type ReportDocument, type ReportSignature } from "
 import { CaseHistory } from "@/components/workflow/CaseHistory";
 import { TextBlockPicker } from "@/components/workflow/TextBlockPicker";
 import { ensureAiAccess } from "@/components/workflow/AiGate";
+import { CaseLabels } from "@/components/workflow/CaseLabels";
+import { collectCaseLabels, slideCode } from "@/lib/case-labels";
 
 interface Slide {
   id: string;
@@ -466,6 +468,7 @@ export function DiagnosisClient({
       block_id: requestStainsBlock.id,
       stain_type: option.stainType,
       label: slideLabel,
+      qr_code_string: slideCode(caseId, slideLabel),
       status: "pending",
     });
 
@@ -874,6 +877,22 @@ export function DiagnosisClient({
               className="m-0 flex-1 overflow-auto p-4 data-[state=inactive]:hidden"
             >
               <div className="space-y-4">
+                <CaseLabels
+                  labels={collectCaseLabels(
+                    caseId,
+                    (caseData.specimens ?? []).map((specimen) => ({
+                      label: specimen.label,
+                      blocks: (specimen.blocks ?? []).map((block) => ({
+                        label: block.label,
+                        slides: (block.slides ?? []).map((slide) => ({
+                          label: slide.label,
+                          stain_type: slide.stain_type,
+                          qr_code_string: slide.qr_code,
+                        })),
+                      })),
+                    }))
+                  )}
+                />
                 <section>
                   <h3 className="mb-2 text-sm font-medium text-zinc-300">
                     Specimen Explorer

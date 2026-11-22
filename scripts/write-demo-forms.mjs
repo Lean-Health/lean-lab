@@ -99,4 +99,21 @@ const svg = `<?xml version="1.0" encoding="UTF-8"?>
 </svg>
 `;
 writeFileSync(join(root, "skin.svg"), svg);
+
+const workflow = new jsPDF({ unit: "pt", format: "a4" });
+workflow.setFont("times", "bold");
+workflow.setFontSize(16);
+workflow.setTextColor(20, 20, 20);
+workflow.text("Pathology request", 48, 64);
+workflow.setFont("times", "normal");
+workflow.setFontSize(12);
+const workflowLines = [
+  "Patient name: Helene Marchand",
+  "Date of birth: 12/05/1974",
+  "Prescriber: Dr. Paul Bernard",
+  "Specimen type: Breast core biopsy",
+  "Clinical notes: Screening mammogram, BI-RADS 4, right breast core.",
+];
+workflowLines.forEach((line, index) => workflow.text(line, 48, 108 + index * 28));
+writeFileSync(join(root, "workflow.pdf"), Buffer.from(workflow.output("arraybuffer")));
 console.log("wrote demo forms");

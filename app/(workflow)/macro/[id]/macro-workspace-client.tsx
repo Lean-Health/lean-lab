@@ -26,18 +26,23 @@ import { isAiEnabled } from "@/core/ai/provider";
 import { organOf } from "@/core/domain/foundation";
 import { TextBlockPicker } from "@/components/workflow/TextBlockPicker";
 import { GrossCamera } from "@/components/workflow/GrossCamera";
+import { CaseLabels } from "@/components/workflow/CaseLabels";
+import { renderQrSvg } from "@/components/workflow/render-qr";
+import { blockCode, collectCaseLabels, slideCode } from "@/lib/case-labels";
 import { Inter } from "next/font/google";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
-function printCassetteLabel(caseId: string, blockLabel: string, patientName: string): boolean {
-  const printWindow = window.open("", "", "width=420,height=260");
+async function printCassetteLabel(caseId: string, blockLabel: string, patientName: string): Promise<boolean> {
+  const printWindow = window.open("", "", "width=420,height=280");
   if (!printWindow) return false;
+  const code = blockCode(caseId, blockLabel);
+  const qr = await renderQrSvg(code, 72);
   const safe = (value: string) =>
     value.replace(/[&<>"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[char] ?? char));
   printWindow.document.write(`<!DOCTYPE html><html><head><title>Cassette ${safe(blockLabel)}</title>
-    <style>body{font-family:Arial,sans-serif;margin:24px;color:#111}h1{font-size:28px;margin:0 0 8px}p{margin:4px 0}small{color:#444}</style>
-    </head><body><small>Demonstration label</small><h1>${safe(blockLabel)}</h1><p>${safe(caseId)}</p><p>${safe(patientName || "—")}</p></body></html>`);
+    <style>body{font-family:Arial,sans-serif;margin:24px;color:#111;display:flex;gap:16px;align-items:center}h1{font-size:28px;margin:0 0 8px}p{margin:4px 0}.code{font-family:monospace;font-size:12px}</style>
+    </head><body><div>${qr}</div><div><h1>${safe(blockLabel)}</h1><p>${safe(caseId)}</p><p class="code">${safe(code)}</p><p>${safe(patientName || "—")}</p></div></body></html>`);
   printWindow.document.close();
   return true;
 }
@@ -50,6 +55,7 @@ interface Slide {
   stain_type: string;
   label?: string | null;
   status?: string;
+  qr_code_string?: string | null;
   created_at?: string;
 }
 
@@ -57,12 +63,14 @@ interface Block {
   id: string;
   label: string;
   specimen_id: string;
+  qr_code_string?: string | null;
   slides?: Slide[];
 }
 
 interface Specimen {
   id: string;
   label: string;
+  qr_code_string?: string | null;
   blocks?: Block[];
 }
 
@@ -323,10 +331,12 @@ export function MacroWorkspaceClient({
       const nextNum = maxNum + 1;
       const newLabel = `${specimenLabel}${nextNum}`;
 
+      const cassetteCode = blockCode(caseId, newLabel);
       const insertPayload = {
         specimen_id: specimen.id,
         label: newLabel,
         status: "pending" as const,
+        qr_code_string: cassetteCode,
       };
 
       const { data: newBlock, error: blockError } = await supabase
@@ -340,11 +350,14 @@ export function MacroWorkspaceClient({
         return;
       }
 
+      const heLabel = `${newBlock.label}-HE`;
+      const heCode = slideCode(caseId, heLabel);
       const slidePayload = {
         block_id: newBlock.id,
         stain_type: "HE",
-        label: `${newBlock.label}-HE`,
+        label: heLabel,
         status: "pending" as const,
+        qr_code_string: heCode,
       };
 
       const { data: newSlide, error: slideError } = await supabase
@@ -359,7 +372,8 @@ export function MacroWorkspaceClient({
 
       const blockWithSlide: Block = {
         ...newBlock,
-        slides: newSlide ? [newSlide as Slide] : [],
+        qr_code_string: cassetteCode,
+        slides: newSlide ? [{ ...(newSlide as Slide), qr_code_string: heCode }] : [],
       };
 
       setSpecimens((prev) =>
@@ -373,7 +387,7 @@ export function MacroWorkspaceClient({
         )
       );
 
-      const printed = printCassetteLabel(caseId, newLabel, caseData.patient_name);
+      const printed = await printCassetteLabel(caseId, newLabel, caseData.patient_name);
       setPrintToast(printed);
       setTimeout(() => setPrintToast(false), 2500);
     } finally {
@@ -407,11 +421,13 @@ export function MacroWorkspaceClient({
     stain: SlideStain
   ) => {
     const label = `${blockLabel}-${stain}`;
+    const code = slideCode(caseId, label);
     const insertPayload = {
       block_id: blockId,
       stain_type: String(stain),
       label,
       status: "pending" as const,
+      qr_code_string: code,
     };
 
     const { data: newSlide, error } = await supabase
@@ -432,7 +448,7 @@ export function MacroWorkspaceClient({
           b.id === blockId
             ? {
                 ...b,
-                slides: [...(b.slides ?? []), newSlide as Slide],
+                slides: [...(b.slides ?? []), { ...(newSlide as Slide), qr_code_string: code }],
               }
             : b
         ),
@@ -544,6 +560,7 @@ export function MacroWorkspaceClient({
             </TabsContent>
             <TabsContent value="specimens" className="flex-1 overflow-auto p-4 mt-0">
               <div className="space-y-4">
+                <CaseLabels labels={collectCaseLabels(caseId, specimens)} />
                 {specimens.length === 0 ? (
                   <p className="text-sm text-zinc-200">
                     No specimens for this case.
