@@ -394,6 +394,22 @@ export function applyFoundation(db: LocalDatabase, body: FoundationRequest, acto
     return { ok: true, data: { status: order.status, signal } };
   }
 
+  if (action === "completeOpenOrders") {
+    const denied = requireCan(actor, "labWork");
+    if (denied) return { ok: false, error: denied };
+    const caseId = String(body.caseId ?? "");
+    const open = db.orders.filter((order) => order.case_id === caseId && order.status !== "done" && order.status !== "cancelled");
+    for (const order of open) {
+      const from = String(order.status);
+      order.status = "done";
+      order.done_at = now.toISOString();
+      event(db, actor, caseId, "order_done", from, "done", String(order.marker ?? ""));
+    }
+    const signal = resultsSignal(ordersOf(db, caseId), now);
+    if (signal.ready && open.length > 0) notify(db, "results_back", caseId, "pathologist");
+    return { ok: true, data: { completed: open.length, signal } };
+  }
+
   if (action === "scan") {
     const denied = requireCan(actor, "labWork");
     if (denied) return { ok: false, error: denied };

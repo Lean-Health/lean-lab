@@ -108,6 +108,11 @@ export function MicroClient({
       setFinishing(false);
       return;
     }
+    await fetch("/api/foundation", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "completeOpenOrders", caseId }),
+    }).catch(() => undefined);
     setFinishing(false);
     window.location.href = "/micro";
   };
