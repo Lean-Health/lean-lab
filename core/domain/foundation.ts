@@ -18,6 +18,25 @@ export function isRole(value: string): value is Role {
   return (ROLES as readonly string[]).includes(value);
 }
 
+/** Screens a role may open. Paths with no rule stay open to every signed-in role. */
+const SCREEN_ACCESS: { prefix: string; allow: readonly Role[] }[] = [
+  { prefix: "/diagnosis", allow: ["pathologist", "resident", "admin"] },
+  { prefix: "/macro", allow: ["technician", "pathologist", "resident", "admin"] },
+  { prefix: "/micro", allow: ["technician", "pathologist", "resident", "coordinator", "admin"] },
+  { prefix: "/acceptance", allow: ["secretary", "pathologist", "admin"] },
+  { prefix: "/billing", allow: ["secretary", "admin", "pathologist", "coordinator"] },
+  { prefix: "/coordinator", allow: ["coordinator", "pathologist", "admin"] },
+  { prefix: "/settings", allow: ["admin"] },
+  { prefix: "/seed", allow: ["admin"] },
+];
+
+export function roleCanOpen(role: Role, pathname: string): boolean {
+  const rule = SCREEN_ACCESS.find(
+    (item) => pathname === item.prefix || pathname.startsWith(`${item.prefix}/`)
+  );
+  return !rule || rule.allow.includes(role);
+}
+
 const CAPABILITIES = {
   readIdentity: ["secretary", "pathologist", "resident", "admin"],
   labelIdentity: ["technician", "secretary", "pathologist", "resident", "admin"],

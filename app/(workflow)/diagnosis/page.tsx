@@ -6,7 +6,7 @@ import { supabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Inter } from "next/font/google";
-import { LogOut, ArrowRight, Clock, AlertCircle, AlertTriangle, Inbox, TestTube } from "lucide-react";
+import { ArrowRight, Clock, AlertCircle, AlertTriangle, Inbox, TestTube } from "lucide-react";
 import { isCaseUrgent } from "@/core/domain/demo-flow";
 import { DueMark } from "@/components/workflow/DueMark";
 
@@ -177,11 +177,6 @@ export default function DiagnosisIndexPage() {
     window.dispatchEvent(new CustomEvent("currentPathologistNameUpdated"));
   };
 
-  const handleSwitchProfile = async () => {
-    await fetch("/api/session", { method: "DELETE" });
-    window.location.href = "/login";
-  };
-
   // Loading during hydration
   if (!hydrationDone) {
     return (
@@ -256,21 +251,9 @@ export default function DiagnosisIndexPage() {
       <header className="sticky top-0 z-40 flex items-center justify-between border-b border-zinc-800/80 bg-zinc-950/80 px-6 py-4 backdrop-blur-md">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-zinc-50">
-            Welcome back, {currentName}
-          </h1>
-          <p className="text-sm text-zinc-500">
             Your assigned cases
-          </p>
+          </h1>
         </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={handleSwitchProfile}
-          className="rounded-full text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
-        >
-          <LogOut className="mr-2 size-4" />
-          Switch Profile
-        </Button>
       </header>
 
       {/* Main Content */}

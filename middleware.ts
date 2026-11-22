@@ -1,17 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { isRole, type Role } from "@/core/domain/foundation";
+import { isRole, roleCanOpen } from "@/core/domain/foundation";
 import { openSession, SESSION_COOKIE } from "@/core/auth/session";
-
-const RULES: { prefix: string; allow: Role[] }[] = [
-  { prefix: "/diagnosis", allow: ["pathologist", "resident", "admin"] },
-  { prefix: "/macro", allow: ["technician", "pathologist", "resident", "admin"] },
-  { prefix: "/micro", allow: ["technician", "pathologist", "resident", "coordinator", "admin"] },
-  { prefix: "/acceptance", allow: ["secretary", "pathologist", "admin"] },
-  { prefix: "/billing", allow: ["secretary", "admin", "pathologist", "coordinator"] },
-  { prefix: "/coordinator", allow: ["coordinator", "pathologist", "admin"] },
-  { prefix: "/settings", allow: ["admin"] },
-  { prefix: "/seed", allow: ["admin"] },
-];
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -25,7 +14,7 @@ export async function middleware(request: NextRequest) {
   }
 
   const session = await openSession(request.cookies.get(SESSION_COOKIE)?.value);
-  if (pathname === "/login" || pathname.startsWith("/api/session") || pathname.startsWith("/api/delivery")) {
+  if (pathname === "/login" || pathname.startsWith("/api/session") || pathname.startsWith("/api/lab") || pathname.startsWith("/api/delivery")) {
     if (session && pathname === "/login") {
       return NextResponse.redirect(new URL("/", request.url));
     }
@@ -41,8 +30,7 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(login);
   }
 
-  const rule = RULES.find((item) => pathname === item.prefix || pathname.startsWith(item.prefix + "/"));
-  if (rule && !rule.allow.includes(session.role)) {
+  if (!roleCanOpen(session.role, pathname)) {
     if (pathname.startsWith("/api/")) {
       return NextResponse.json({ error: "This role cannot open that." }, { status: 403 });
     }

@@ -12,6 +12,7 @@ import {
   Stethoscope,
   CheckCircle2,
   Loader2,
+  LogOut,
 } from "lucide-react";
 
 type CaseStatus =
@@ -91,6 +92,30 @@ export default function LandingPage() {
   const [debouncedTerm, setDebouncedTerm] = useState("");
   const [results, setResults] = useState<CaseRow[]>([]);
   const [loading, setLoading] = useState(false);
+  const [name, setName] = useState("");
+  const [roleLabel, setRoleLabel] = useState("");
+
+  useEffect(() => {
+    let ignore = false;
+    fetch("/api/session")
+      .then((response) => response.json())
+      .then((body) => {
+        if (ignore) return;
+        setName(typeof body.session?.name === "string" ? body.session.name : "");
+        const role = body.session?.role;
+        setRoleLabel(typeof role === "string" && role.length > 0 ? role.charAt(0).toUpperCase() + role.slice(1) : "");
+      })
+      .catch(() => undefined);
+    return () => {
+      ignore = true;
+    };
+  }, []);
+
+  const signOut = () => {
+    void fetch("/api/session", { method: "DELETE" }).then(() => {
+      window.location.href = "/login";
+    });
+  };
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedTerm(searchTerm.trim()), DEBOUNCE_MS);
@@ -127,14 +152,28 @@ export default function LandingPage() {
   }, [search]);
 
   return (
-    <div className="flex min-h-full flex-col items-center justify-start bg-zinc-950 pt-[15vh]">
-      <div className="mx-auto w-full max-w-2xl px-6">
-        {/* Header */}
-        <div className="mb-12 text-center">
-          <h1 className="bg-gradient-to-r from-zinc-100 via-zinc-200 to-zinc-100 bg-clip-text text-4xl font-bold tracking-tight text-transparent drop-shadow-[0_0_24px_rgba(255,255,255,0.15)] transition-all hover:drop-shadow-[0_0_32px_rgba(255,255,255,0.25)]"
-          >
-            LeanLab
+    <div className="flex min-h-full flex-col bg-zinc-950">
+      <header className="flex items-center justify-between border-b border-zinc-800/80 px-6 py-4">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-zinc-50">
+            {name ? `Welcome back, ${name}` : "Welcome back"}
           </h1>
+          <p className="text-sm text-zinc-500">{roleLabel}</p>
+        </div>
+        <button
+          type="button"
+          onClick={signOut}
+          className="inline-flex items-center rounded-full px-3 py-1.5 text-sm text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+        >
+          <LogOut className="mr-2 size-4" />
+          Sign out
+        </button>
+      </header>
+      <div className="mx-auto w-full max-w-2xl px-6 pt-16">
+        <div className="mb-12 text-center">
+          <p className="bg-gradient-to-r from-zinc-100 via-zinc-200 to-zinc-100 bg-clip-text text-4xl font-bold tracking-tight text-transparent drop-shadow-[0_0_24px_rgba(255,255,255,0.15)]">
+            LeanLab
+          </p>
           <p className="mt-2 text-sm text-zinc-500">
             Pathology OS
           </p>
