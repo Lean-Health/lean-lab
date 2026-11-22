@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState, useCallback } from "react";
 import {
   Box,
   Layers,
@@ -20,12 +20,27 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
-import { DICTATION_LANG } from "@/lib/dictation";
 import { refineMacroDescriptionAction } from "@/app/actions/ai-polish";
+import { ensureAiAccess } from "@/components/workflow/AiGate";
 import { isAiEnabled } from "@/core/ai/provider";
+import { organOf } from "@/core/domain/foundation";
+import { TextBlockPicker } from "@/components/workflow/TextBlockPicker";
+import { GrossCamera } from "@/components/workflow/GrossCamera";
 import { Inter } from "next/font/google";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
+
+function printCassetteLabel(caseId: string, blockLabel: string, patientName: string): boolean {
+  const printWindow = window.open("", "", "width=420,height=260");
+  if (!printWindow) return false;
+  const safe = (value: string) =>
+    value.replace(/[&<>"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[char] ?? char));
+  printWindow.document.write(`<!DOCTYPE html><html><head><title>Cassette ${safe(blockLabel)}</title>
+    <style>body{font-family:Arial,sans-serif;margin:24px;color:#111}h1{font-size:28px;margin:0 0 8px}p{margin:4px 0}small{color:#444}</style>
+    </head><body><small>Demonstration label</small><h1>${safe(blockLabel)}</h1><p>${safe(caseId)}</p><p>${safe(patientName || "—")}</p></body></html>`);
+  printWindow.document.close();
+  return true;
+}
 
 type SlideStain = "HE" | "PAS" | "EVG" | "Fe";
 
@@ -172,6 +187,7 @@ export interface MacroWorkspaceData {
   clinical_info?: string | null;
   macroscopic_description?: string | null;
   request_url?: string | null;
+  specimen_type?: string | null;
   specimens?: Specimen[];
 }
 
@@ -211,14 +227,12 @@ export function MacroWorkspaceClient({
   const [savingMacro, setSavingMacro] = useState(false);
   const [printToast, setPrintToast] = useState(false);
   const [finishing, setFinishing] = useState(false);
-  const [isListening, setIsListening] = useState(false);
   const [isPolishing, setIsPolishing] = useState(false);
   const [isReviewing, setIsReviewing] = useState(false);
   const [originalText, setOriginalText] = useState("");
   const [suggestedText, setSuggestedText] = useState("");
   const [isAddingBlock, setIsAddingBlock] = useState(false);
   const [deletingBlockId, setDeletingBlockId] = useState<string | null>(null);
-  const recognitionRef = useRef<{ stop: () => void } | null>(null);
 
   const saveMacroscopic = useCallback(
     async (text: string) => {
@@ -251,68 +265,20 @@ export function MacroWorkspaceClient({
     return () => clearTimeout(timer);
   }, [macroscopicDescription, caseData.macroscopic_description, saveMacroscopic]);
 
-  useEffect(() => {
-    return () => {
-      if (recognitionRef.current?.stop) {
-        recognitionRef.current.stop();
-      }
-    };
-  }, []);
-
   const handleToggleDictation = () => {
-    if (typeof window === "undefined") return;
-    const SpeechRecognition =
-      (window as unknown as { SpeechRecognition?: new () => { start: () => void; stop: () => void; lang: string; continuous: boolean; interimResults: boolean; onresult: (e: unknown) => void; onerror: () => void; onend: () => void } }).SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: new () => { start: () => void; stop: () => void; lang: string; continuous: boolean; interimResults: boolean; onresult: (e: unknown) => void; onerror: () => void; onend: () => void } }).webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      alert("Speech recognition is not supported in this browser.");
-      return;
-    }
-    if (isListening) {
-      if (recognitionRef.current) {
-        recognitionRef.current.stop();
-        recognitionRef.current = null;
-      }
-      setIsListening(false);
-      return;
-    }
-    if (recognitionRef.current) {
-      recognitionRef.current.stop();
-      recognitionRef.current = null;
-    }
-    const recognition = new SpeechRecognition();
-    recognition.lang = DICTATION_LANG;
-    recognition.continuous = false;
-    recognition.interimResults = false;
-    recognition.onresult = (event: unknown) => {
-      const e = event as { results: { length: number; [i: number]: { [j: number]: { transcript: string } } }; resultIndex: number };
-      let transcript = "";
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        transcript += e.results[i][0].transcript;
-      }
-      const text = transcript.trim();
-      if (!text) return;
-      setMacroscopicDescription((prev) =>
-        prev ? prev + (prev.endsWith(" ") ? "" : " ") + text : text
-      );
-    };
-    recognition.onerror = () => {
-      setIsListening(false);
-      recognitionRef.current = null;
-    };
-    recognition.onend = () => {
-      setIsListening(false);
-      recognitionRef.current = null;
-    };
-    recognition.start();
-    recognitionRef.current = recognition;
-    setIsListening(true);
+    void fetch("/api/foundation", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "dictate", caseId, text: macroscopicDescription }),
+    });
+    alert("Draft sent to the secretary. Browser speech stays off so audio is not sent to Google.");
   };
 
   const handleAiRefine = async () => {
     if (!macroscopicDescription.trim()) return;
     setIsPolishing(true);
     try {
+      await ensureAiAccess();
       const result = await refineMacroDescriptionAction(macroscopicDescription);
       setOriginalText(macroscopicDescription);
       setSuggestedText(result);
@@ -407,7 +373,8 @@ export function MacroWorkspaceClient({
         )
       );
 
-      setPrintToast(true);
+      const printed = printCassetteLabel(caseId, newLabel, caseData.patient_name);
+      setPrintToast(printed);
       setTimeout(() => setPrintToast(false), 2500);
     } finally {
       setIsAddingBlock(false);
@@ -505,6 +472,26 @@ export function MacroWorkspaceClient({
             <span className="font-bold text-white">{caseData.patient_name}</span>
             <span className="text-zinc-200">|</span>
             <span className="font-mono font-medium text-white">{caseId}</span>
+            <label className="ml-4 text-xs text-zinc-300">
+              Complexity
+              <select
+                className="ml-2 rounded-md border border-zinc-600 bg-zinc-900 px-2 py-1"
+                defaultValue={String((caseData as { complexity?: number }).complexity ?? 2)}
+                onChange={(event) => {
+                  void fetch("/api/foundation", {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ action: "setComplexity", caseId, score: Number(event.target.value) }),
+                  });
+                }}
+              >
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="3">3</option>
+                <option value="4">4</option>
+              </select>
+            </label>
+            <GrossCamera caseId={caseId} />
             <span className="text-zinc-200">|</span>
             <span className="text-zinc-200">
               DOB: <span className="font-medium text-white">{formatDob(caseData.dob)}</span>
@@ -637,21 +624,11 @@ export function MacroWorkspaceClient({
                   <button
                     type="button"
                     onClick={handleToggleDictation}
-                    className={cn(
-                      "group relative inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-all",
-                      isListening
-                        ? "bg-red-500/20 text-red-400 ring-2 ring-red-500/60 shadow-[0_0_12px_rgba(239,68,68,0.25)]"
-                        : "text-zinc-200 hover:bg-zinc-800/80 hover:text-white"
-                    )}
-                    title="Dictate into Macroscopic Description"
+                    className="group relative inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-zinc-200 transition-all hover:bg-zinc-800/80 hover:text-white"
+                    title="Send the draft to the secretary"
                   >
-                    <Mic
-                      className={cn(
-                        "size-3.5",
-                        isListening && "animate-pulse"
-                      )}
-                    />
-                    {isListening ? "Listening..." : "Dictate"}
+                    <Mic className="size-3.5" />
+                    Dictate
                   </button>
                   {aiEnabled && (
                     <button
@@ -670,6 +647,12 @@ export function MacroWorkspaceClient({
                   )}
                 </div>
               </div>
+              <TextBlockPicker
+                organ={organOf(caseData.specimen_type)}
+                section="macro"
+                value={macroscopicDescription}
+                onChange={setMacroscopicDescription}
+              />
               <Textarea
                 value={macroscopicDescription}
                 onChange={(e) => setMacroscopicDescription(e.target.value)}
@@ -762,7 +745,7 @@ export function MacroWorkspaceClient({
       {printToast && (
         <div className="fixed bottom-24 left-1/2 z-[110] -translate-x-1/2 flex items-center gap-2 rounded-xl border border-zinc-500 bg-zinc-900 px-6 py-3 text-sm font-medium text-white shadow-xl backdrop-blur-md">
           <Printer className="size-5 animate-pulse text-blue-400" />
-          Printing QR Code...
+          Cassette label downloaded. No printer is connected.
         </div>
       )}
     </div>

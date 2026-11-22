@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Inter } from "next/font/google";
 import { LogOut, ArrowRight, Clock, AlertCircle, AlertTriangle, Inbox, TestTube } from "lucide-react";
+import { isCaseUrgent } from "@/core/domain/demo-flow";
+import { DueMark } from "@/components/workflow/DueMark";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
@@ -49,6 +51,7 @@ interface CaseRow {
   specimen_type?: string | null;
   assigned_pathologist?: string | null;
   is_urgent?: boolean;
+  due_at?: string | null;
   specimens?: SpecimenRow[];
 }
 
@@ -103,12 +106,12 @@ export default function DiagnosisIndexPage() {
     setPathologistsLoading(false);
   }, []);
 
-  const loadCases = useCallback(async () => {
+  const loadCases = useCallback(async (silent = false) => {
     if (!currentName) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     const { data, error } = await supabase
       .from("cases")
-      .select("id, patient_name, status, specimen_type, assigned_pathologist, is_urgent, specimens(id, blocks(id, slides(id, stain_type)))")
+      .select("id, patient_name, status, specimen_type, assigned_pathologist, is_urgent, due_at, complexity, specimens(id, blocks(id, slides(id, stain_type)))")
       .eq("assigned_pathologist", currentName)
       .in("status", ["diagnosis_pending", "processing"])
       .order("created_at", { ascending: false });
@@ -123,22 +126,35 @@ export default function DiagnosisIndexPage() {
   }, [currentName]);
 
   useEffect(() => {
-    loadPathologists();
+    const first = window.setTimeout(() => {
+      void loadPathologists();
+    }, 0);
+    return () => window.clearTimeout(first);
   }, [loadPathologists]);
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      setCurrentName(stored);
-      setHydrationDone(true);
-    }
+    fetch("/api/session")
+      .then((response) => response.json())
+      .then((body) => {
+        setCurrentName(body.session?.name ?? null);
+        setHydrationDone(true);
+      })
+      .catch(() => setHydrationDone(true));
   }, []);
 
   useEffect(() => {
-    if (currentName) loadCases();
+    if (!currentName) return;
+    const first = window.setTimeout(() => {
+      void loadCases();
+    }, 0);
+    const timer = setInterval(() => loadCases(true), 2000);
+    return () => {
+      window.clearTimeout(first);
+      clearInterval(timer);
+    };
   }, [currentName, loadCases]);
 
-  const isUrgent = (c: CaseRow) => Boolean(c.is_urgent) || c.id.endsWith("7");
+  const isUrgent = (c: CaseRow) => isCaseUrgent(c);
 
   const waitingForLab = cases.filter(
     (c) => c.status === "processing" && c.assigned_pathologist === currentName
@@ -161,11 +177,9 @@ export default function DiagnosisIndexPage() {
     window.dispatchEvent(new CustomEvent("currentPathologistNameUpdated"));
   };
 
-  const handleSwitchProfile = () => {
-    localStorage.removeItem(STORAGE_KEY);
-    setCurrentName(null);
-    setSelectedForLogin("");
-    window.dispatchEvent(new CustomEvent("currentPathologistNameUpdated"));
+  const handleSwitchProfile = async () => {
+    await fetch("/api/session", { method: "DELETE" });
+    window.location.href = "/login";
   };
 
   // Loading during hydration
@@ -173,7 +187,7 @@ export default function DiagnosisIndexPage() {
     return (
       <div
         className={cn(
-          "flex min-h-screen items-center justify-center bg-zinc-950",
+          "flex min-h-full items-center justify-center bg-zinc-950",
           inter.variable
         )}
         style={{ fontFamily: "var(--font-inter), sans-serif" }}
@@ -188,7 +202,7 @@ export default function DiagnosisIndexPage() {
     return (
       <div
         className={cn(
-          "flex min-h-screen flex-col items-center justify-center bg-zinc-950 p-6",
+          "flex min-h-full flex-col items-center justify-center bg-zinc-950 p-6",
           inter.variable
         )}
         style={{ fontFamily: "var(--font-inter), sans-serif" }}
@@ -233,7 +247,7 @@ export default function DiagnosisIndexPage() {
   return (
     <div
       className={cn(
-        "flex min-h-screen flex-col bg-zinc-950",
+        "flex min-h-full flex-col bg-zinc-950",
         inter.variable
       )}
       style={{ fontFamily: "var(--font-inter), sans-serif" }}
@@ -261,7 +275,7 @@ export default function DiagnosisIndexPage() {
 
       {/* Main Content */}
       <main className="flex-1 overflow-auto px-8 py-10">
-        <div className="mx-auto max-w-4xl space-y-8">
+        <div className="w-full space-y-8">
           {/* KPI Cards */}
           <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className={cn(statCardBase, "flex flex-col gap-2 border-amber-500/20 bg-amber-500/5")}>
@@ -343,7 +357,7 @@ export default function DiagnosisIndexPage() {
                           </span>
                         </div>
                         <p className="font-medium text-zinc-100">
-                          {c.patient_name}
+                          {c.patient_name} <DueMark dueAt={c.due_at} />
                         </p>
                         <p className="mt-0.5 text-sm text-zinc-400">
                           {c.specimen_type ?? "—"}
@@ -396,7 +410,7 @@ export default function DiagnosisIndexPage() {
                             </span>
                           </div>
                           <p className="font-medium text-zinc-100">
-                            {c.patient_name}
+                            {c.patient_name} <DueMark dueAt={c.due_at} />
                           </p>
                           <p className="mt-0.5 text-sm text-zinc-400">
                             {c.specimen_type ?? "—"}
@@ -447,17 +461,17 @@ export default function DiagnosisIndexPage() {
                           {c.id}
                         </p>
                         <p className="font-medium text-zinc-100">
-                          {c.patient_name}
+                          {c.patient_name} <DueMark dueAt={c.due_at} />
                         </p>
                         <p className="mt-0.5 text-sm text-zinc-400">
                           {c.specimen_type ?? "—"}
                         </p>
                       </div>
-                      <Button
-                        asChild
-                        size="sm"
-                        className="rounded-full bg-blue-600 px-4 font-medium text-white hover:bg-blue-500"
-                      >
+                        <Button
+                          asChild
+                          size="sm"
+                          className="shrink-0 rounded-full bg-blue-600 px-4 font-medium text-white hover:bg-blue-500"
+                        >
                         <Link href={`/diagnosis/${c.id}`}>
                           <ArrowRight className="mr-2 size-4" />
                           Enter Cockpit
@@ -497,7 +511,7 @@ export default function DiagnosisIndexPage() {
                           {c.id}
                         </p>
                         <p className="font-medium text-zinc-400">
-                          {c.patient_name}
+                          {c.patient_name} <DueMark dueAt={c.due_at} />
                         </p>
                         <p className="mt-0.5 text-sm text-zinc-600">
                           {c.specimen_type ?? "—"}

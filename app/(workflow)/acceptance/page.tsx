@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Plus, Pencil, AlertTriangle, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,8 +13,15 @@ import {
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import { DueMark } from "@/components/workflow/DueMark";
 import { supabase } from "@/lib/supabase";
 import { NewCaseSheet } from "@/components/workflow/NewCaseSheet";
+import {
+  accessionStatusCounts,
+  isInAccessionWindow,
+  matchesAccessionSearch,
+  type AccessionWindow,
+} from "@/core/domain/demo-flow";
 import { Inter } from "next/font/google";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
@@ -43,6 +50,9 @@ interface CaseWithSpecimens {
   is_urgent?: boolean;
   request_url?: string | null;
   clinical_info?: string | null;
+  origin?: string | null;
+  created_at?: string | null;
+  due_at?: string | null;
   specimens?: SpecimenRow[];
 }
 
@@ -96,6 +106,8 @@ export default function AcceptanceStationPage() {
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
+  const [windowFilter, setWindowFilter] = useState<AccessionWindow>("today");
+  const [query, setQuery] = useState("");
   const [editingCase, setEditingCase] = useState<CaseWithSpecimens | null>(null);
 
   const loadCases = async () => {
@@ -115,7 +127,10 @@ export default function AcceptanceStationPage() {
   };
 
   useEffect(() => {
-    loadCases();
+    const timer = window.setTimeout(() => {
+      void loadCases();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const handleSave = () => {
@@ -140,6 +155,18 @@ export default function AcceptanceStationPage() {
     setEditingCase(null);
   };
 
+  const visibleCases = useMemo(
+    () =>
+      cases.filter(
+        (c) =>
+          isInAccessionWindow(c.created_at, windowFilter, new Date()) &&
+          matchesAccessionSearch(c, query)
+      ),
+    [cases, query, windowFilter]
+  );
+  const statusCounts = useMemo(() => accessionStatusCounts(visibleCases), [visibleCases]);
+  const windowLabel = windowFilter === "today" ? "today" : windowFilter === "week" ? "this week" : "the archive";
+
   const handleDeleteCase = async (caseId: string, e: React.MouseEvent) => {
     e.stopPropagation();
     const confirmed = window.confirm("Are you sure you want to delete this case? This action cannot be undone.");
@@ -159,36 +186,87 @@ export default function AcceptanceStationPage() {
   return (
     <div
       className={cn(
-        "flex min-h-screen flex-col bg-zinc-950",
+        "flex min-h-full flex-col bg-zinc-950",
         inter.variable
       )}
       style={{ fontFamily: "var(--font-inter), sans-serif" }}
     >
       {/* Fixed Header - Glassmorphism */}
-      <header className="sticky top-0 z-40 flex items-center justify-between border-b border-zinc-800/80 bg-zinc-950/80 px-6 py-4 backdrop-blur-md">
-        <h1 className="text-xl font-bold tracking-tight text-zinc-50">
-          Accessioning
-        </h1>
-        <Button
-          onClick={openForNew}
-          className="rounded-full bg-blue-600 px-6 py-5 text-base font-semibold text-white shadow-lg shadow-blue-600/30 transition-all hover:bg-blue-500 hover:shadow-blue-600/40"
-        >
-          <Plus className="mr-2 size-5" />
-          New Case (+)
-        </Button>
+      <header className="sticky top-0 z-40 border-b border-zinc-800/80 bg-zinc-950/90 px-5 py-4 backdrop-blur-md">
+        <div className="flex items-center justify-between gap-3">
+          <h1 className="text-xl font-bold tracking-tight text-zinc-50">
+            Accessioning
+          </h1>
+          <Button
+            onClick={openForNew}
+            className="h-10 shrink-0 rounded-full bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-500"
+          >
+            <Plus className="mr-2 size-4" />
+            New Case
+          </Button>
+        </div>
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Name, case or specimen"
+            aria-label="Search accessioned cases"
+            className="h-10 w-full rounded-full border border-zinc-700 bg-zinc-900 px-4 text-sm text-zinc-100 placeholder:text-zinc-500 sm:max-w-xs"
+          />
+          <div className="grid grid-cols-3 gap-2 sm:flex">
+            {(["today", "week", "all"] as const).map((value) => (
+              <Button
+                key={value}
+                type="button"
+                variant="outline"
+                aria-pressed={windowFilter === value}
+                onClick={() => setWindowFilter(value)}
+                className={cn(
+                  "h-10 rounded-full border-zinc-700 bg-transparent text-zinc-200 hover:bg-zinc-800",
+                  windowFilter === value && "border-blue-500 bg-blue-600/20 text-white"
+                )}
+              >
+                {value === "today" ? "Today" : value === "week" ? "This week" : "All"}
+              </Button>
+            ))}
+          </div>
+        </div>
       </header>
 
-      {/* Main Content - pb-32 for bottom dock clearance, full width */}
-      <main className="flex-1 min-w-0 overflow-auto px-6 py-6 pb-32">
+      {/* Case list */}
+      <main className="min-w-0 flex-1 overflow-auto px-6 py-6">
         <div className="w-full pr-4">
+          {!loading && (
+            <div className="mb-4 flex flex-wrap gap-2" aria-label={`Cases ${windowLabel}`}>
+              {statusCounts.length === 0 ? (
+                <span className="rounded-full border border-zinc-800 px-3 py-1 text-xs text-zinc-500">
+                  0 cases {windowLabel}
+                </span>
+              ) : (
+                statusCounts.map((row) => (
+                  <span
+                    key={row.status}
+                    className="rounded-full border border-zinc-700 bg-zinc-900 px-3 py-1 text-xs text-zinc-300"
+                  >
+                    {getStatusLabel(row.status as CaseStatus)} {row.count}
+                  </span>
+                ))
+              )}
+            </div>
+          )}
           {loading ? (
             <div className="flex items-center justify-center py-24">
               <p className="text-sm text-zinc-500">Loading cases...</p>
             </div>
-          ) : cases.length === 0 ? (
+          ) : visibleCases.length === 0 ? (
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/30 py-24 text-center">
               <p className="text-zinc-500">
-                No cases found. Click &quot;New Case (+)&quot; to start.
+                {query.trim()
+                  ? `No cases match “${query.trim()}” for ${windowLabel}.`
+                  : windowFilter === "all"
+                    ? "No cases found. Click \"New Case (+)\" to start."
+                    : `No cases registered ${windowLabel}. Switch window, or register a new one.`}
               </p>
             </div>
           ) : (
@@ -226,7 +304,7 @@ export default function AcceptanceStationPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {cases.map((c) => (
+                  {visibleCases.map((c) => (
                     <TableRow
                       key={c.id}
                       className="group cursor-pointer border-zinc-800/60 bg-zinc-900/50 transition-colors hover:bg-zinc-800"
@@ -236,7 +314,7 @@ export default function AcceptanceStationPage() {
                         {c.id}
                       </TableCell>
                       <TableCell className="px-6 py-4 font-semibold text-zinc-100">
-                        {c.patient_name}
+                        {c.patient_name} <DueMark dueAt={c.due_at} />
                       </TableCell>
                       <TableCell className="px-6 py-4 text-sm text-zinc-400">
                         {formatDob(c.dob)}
@@ -327,6 +405,7 @@ export default function AcceptanceStationPage() {
                 })),
                 request_url: editingCase.request_url,
                 clinical_info: editingCase.clinical_info,
+                origin: editingCase.origin,
                 is_urgent: editingCase.is_urgent,
               }
             : null

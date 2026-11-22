@@ -1,11 +1,15 @@
 "use server";
 
 import OpenAI from "openai";
-import { isAiEnabled } from "@/core/ai/provider";
+import { geminiApiKey } from "@/core/ai/gemini-secret";
+import { requireAiDemo } from "@/core/ai/demo-access";
+import { assertAiHost, isAiEnabled } from "@/core/ai/provider";
 
 export async function polishTextAction(text: string) {
   if (!isAiEnabled()) return text;
+  await requireAiDemo();
 
+  assertAiHost("api.openai.com");
   const apiKey = process.env.OPENAI_API_KEY;
 
   if (!apiKey) {
@@ -57,6 +61,7 @@ Output VIETATO: "Nevo con caratteri di atipia, margini indenni." (margini invent
 }
 
 async function refineWithOpenAI(text: string): Promise<string> {
+  assertAiHost("api.openai.com");
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) {
     console.error("OPENAI_API_KEY not configured for macro refine fallback.");
@@ -81,8 +86,9 @@ async function refineWithOpenAI(text: string): Promise<string> {
 export async function refineMacroDescriptionAction(text: string) {
   if (!isAiEnabled()) return text;
   if (!text || text.trim().length < 3) return text;
+  await requireAiDemo();
 
-  const googleKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  const googleKey = geminiApiKey();
   const prompt = `Detect the language of the provided text. Refine it as a professional pathologist in that SAME language. Fix medical terms and flow. Return only the refined text.
 
 Text to refine:
@@ -91,15 +97,27 @@ ${text}`;
 
   if (googleKey) {
     try {
+      assertAiHost("generativelanguage.googleapis.com");
       const { GoogleGenerativeAI } = await import("@google/generative-ai");
+      const { GEMINI_SCAN_MODELS, isRetryableGeminiError } = await import("@/core/domain/demo-flow");
       const genAI = new GoogleGenerativeAI(googleKey);
-      const model = genAI.getGenerativeModel({
-        model: "gemini-2.5-flash",
-        generationConfig: { temperature: 0.2 },
-      });
-      const result = await model.generateContent(prompt);
-      const refined = result.response.text()?.trim();
-      if (refined) return refined;
+      let lastError: unknown;
+      for (const modelName of GEMINI_SCAN_MODELS) {
+        try {
+          const model = genAI.getGenerativeModel({
+            model: modelName,
+            generationConfig: { temperature: 0.2 },
+          });
+          const result = await model.generateContent(prompt);
+          const refined = result.response.text()?.trim();
+          if (refined) return refined;
+        } catch (error) {
+          lastError = error;
+          const message = error instanceof Error ? error.message : String(error);
+          if (!isRetryableGeminiError(message)) throw error;
+        }
+      }
+      if (lastError) throw lastError;
     } catch (error) {
       console.error("Macro refine Gemini error; falling back to OpenAI:", error);
     }

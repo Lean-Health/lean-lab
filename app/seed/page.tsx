@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { Inter } from "next/font/google";
 import { Database, Loader2 } from "lucide-react";
 import { DEMO_CASES } from "@/lib/demo-dataset";
+import { DEMO_REQUEST_FORMS, demoRequestUrl } from "@/lib/demo-forms";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
@@ -66,7 +67,7 @@ export default function SeedPage() {
             immuno_text: c.immuno ?? null,
             molecular_text: null,
             diagnosis_text: c.diagnosis ?? null,
-            request_url: pdf,
+            request_url: pdf ?? demoRequestUrl(c.specimenType),
             created_at: receivedAt.toISOString(),
             date_received: receivedAt.toISOString().slice(0, 10),
           };
@@ -157,7 +158,7 @@ export default function SeedPage() {
   return (
     <div
       className={cn(
-        "flex min-h-screen flex-col items-center justify-center bg-zinc-950 p-6",
+        "flex min-h-full flex-col items-center justify-center bg-zinc-950 p-6",
         inter.variable
       )}
       style={{ fontFamily: "var(--font-inter), sans-serif" }}
@@ -172,14 +173,34 @@ export default function SeedPage() {
         <p className="text-sm text-zinc-500">
           Writes {DEMO_CASES.length} synthetic cases covering every step of the workflow.
           Running it again resets those cases to their starting state. Other cases are not touched.
+          {process.env.NEXT_PUBLIC_DATA_STORE === "local"
+            ? " This copy writes to the local file database on this machine."
+            : process.env.NEXT_PUBLIC_DATA_STORE === "document"
+              ? " This copy writes to the cloud case store."
+              : ""}
         </p>
+
+        <div className="space-y-2 text-sm text-zinc-400">
+          <p className="font-medium text-zinc-300">Synthetic request forms</p>
+          <ul className="space-y-1">
+            {DEMO_REQUEST_FORMS.map((form) => (
+              <li key={form.id}>
+                <a href={form.href} className="text-blue-300 underline" target="_blank" rel="noreferrer">
+                  {form.title}
+                </a>
+                <span className="text-zinc-500"> — {form.patient}</span>
+              </li>
+            ))}
+          </ul>
+          <p>Each demo case is linked to the form that matches its specimen, unless you paste another URL below.</p>
+        </div>
 
         <div className="space-y-2">
           <label
             htmlFor="pdf-url"
             className="block text-sm font-medium text-zinc-400"
           >
-            Request form PDF URL (optional)
+            Request form PDF URL (optional, replaces the forms above)
           </label>
           <input
             id="pdf-url"

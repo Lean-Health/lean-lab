@@ -13,6 +13,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { DueMark } from "@/components/workflow/DueMark";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
 import { Inter } from "next/font/google";
@@ -35,6 +36,7 @@ interface CaseRow {
   specimen_type: string | null;
   is_urgent?: boolean;
   created_at: string;
+  due_at?: string | null;
 }
 
 const COMPLETED_STATUSES: CaseStatus[] = ["macro_done", "processing"];
@@ -48,7 +50,7 @@ export default function MacroStationPage() {
     setLoading(true);
     const { data, error } = await supabase
       .from("cases")
-      .select("id, patient_name, status, specimen_type, is_urgent, created_at")
+      .select("id, patient_name, status, specimen_type, is_urgent, created_at, due_at")
       .order("created_at", { ascending: false });
 
     if (error) {
@@ -62,7 +64,10 @@ export default function MacroStationPage() {
   };
 
   useEffect(() => {
-    loadCases();
+    const first = window.setTimeout(() => {
+      void loadCases();
+    }, 0);
+    return () => window.clearTimeout(first);
   }, []);
 
   const pendingCases = useMemo(
@@ -97,7 +102,7 @@ export default function MacroStationPage() {
 
   const formatLastUpdated = (d: Date | null) => {
     if (!d) return "—";
-    return d.toLocaleTimeString("it-IT", {
+    return d.toLocaleTimeString("en-GB", {
       hour: "2-digit",
       minute: "2-digit",
       second: "2-digit",
@@ -107,7 +112,7 @@ export default function MacroStationPage() {
   return (
     <div
       className={cn(
-        "flex min-h-screen flex-col bg-zinc-950",
+        "flex min-h-full flex-col bg-zinc-950",
         inter.variable
       )}
       style={{ fontFamily: "var(--font-inter), sans-serif" }}
@@ -165,7 +170,7 @@ export default function MacroStationPage() {
               )}
             >
               <span className="text-xs font-medium uppercase tracking-wider text-zinc-500">
-                Completed Today
+                Grossing done
               </span>
               <span className="text-4xl font-bold tracking-tight text-zinc-50">
                 {completedCases.length}
@@ -221,7 +226,7 @@ export default function MacroStationPage() {
                           {c.id}
                         </TableCell>
                         <TableCell className="px-6 py-4 font-medium text-zinc-100">
-                          {c.patient_name}
+                          {c.patient_name} <DueMark dueAt={c.due_at} />
                         </TableCell>
                         <TableCell className="px-6 py-4 text-sm text-zinc-400">
                           {c.specimen_type ?? "—"}
@@ -304,7 +309,7 @@ export default function MacroStationPage() {
                           {c.id}
                         </TableCell>
                         <TableCell className="px-6 py-3 font-medium text-zinc-400">
-                          {c.patient_name}
+                          {c.patient_name} <DueMark dueAt={c.due_at} />
                         </TableCell>
                         <TableCell className="px-6 py-3 text-sm text-zinc-500">
                           {c.specimen_type ?? "—"}

@@ -10,6 +10,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { extractDataFromPdf } from "@/app/actions/process-pdf";
 import { scanMedicalRequest } from "@/app/actions/scan-request";
+import { ensureAiAccess } from "@/components/workflow/AiGate";
+import { DEMO_REQUEST_FORMS } from "@/lib/demo-forms";
 import {
   Sheet,
   SheetContent,
@@ -19,6 +21,7 @@ import {
   SheetFooter,
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
+import { usesFoundationApi } from "@/lib/data-mode";
 import { supabase } from "@/lib/supabase";
 import { isAiEnabled } from "@/core/ai/provider";
 import { Inter } from "next/font/google";
@@ -40,6 +43,7 @@ interface ExistingCase {
   request_url?: string | null;
   clinical_info?: string | null;
   is_urgent?: boolean;
+  origin?: string | null;
 }
 
 interface NewCaseSheetProps {
@@ -59,6 +63,12 @@ const SPECIMEN_TYPES = [
 
 const SPECIMEN_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
+function specimenChoice(value: string): string {
+  const exact = SPECIMEN_TYPES.find((t) => t.toLowerCase() === value.toLowerCase());
+  if (exact) return exact;
+  return value;
+}
+
 function calculateAge(dob: string): number | null {
   if (!dob) return null;
   const birth = new Date(dob);
@@ -71,6 +81,16 @@ function calculateAge(dob: string): number | null {
 }
 
 async function getNextCaseId(): Promise<string> {
+  if (usesFoundationApi()) {
+    const response = await fetch("/api/foundation", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "nextCaseId" }),
+    });
+    const body = await response.json();
+    if (!response.ok || !body.id) throw new Error(body.error ?? "Could not allocate a case number.");
+    return String(body.id);
+  }
   const year = new Date().getFullYear();
   const { data } = await supabase
     .from("cases")
@@ -199,17 +219,6 @@ async function printLabels(
 
   printWindow.document.write(html);
   printWindow.document.close();
-
-  let printed = false;
-  const doPrint = () => {
-    if (printed || printWindow.closed) return;
-    printed = true;
-    printWindow.print();
-    printWindow.onafterprint = () => printWindow.close();
-    setTimeout(() => printWindow.close(), 500);
-  };
-  printWindow.onload = () => setTimeout(doPrint, 500);
-  setTimeout(doPrint, 1500);
 }
 
 export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseSheetProps) {
@@ -228,6 +237,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
   const [pdfToast, setPdfToast] = useState(false);
   const [pdfLoading, setPdfLoading] = useState(false);
   const [clinicalNotes, setClinicalNotes] = useState("");
+  const [referringDoctor, setReferringDoctor] = useState("");
   const [scanLoading, setScanLoading] = useState(false);
   const [scanToast, setScanToast] = useState(false);
   const [errorToast, setErrorToast] = useState<string | null>(null);
@@ -237,7 +247,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
   const isEditMode = Boolean(existingCase);
 
   const specimenCards = useMemo(() => {
-    return specimens.map((s, i) => ({
+    return specimens.map((s) => ({
       label: caseId ? `${caseId}-${s.label}` : "—",
       specimenLabel: s.label,
       description: s.description,
@@ -263,6 +273,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
       setIsUrgent(Boolean(existingCase.is_urgent));
       setRequestUrl(existingCase.request_url ?? null);
       setClinicalNotes(existingCase.clinical_info ?? "");
+      setReferringDoctor(existingCase.origin ?? "");
     } else if (isOpen && !existingCase) {
       getNextCaseId().then(setCaseId);
       setName("");
@@ -273,89 +284,111 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
       setIsUrgent(false);
       setRequestUrl(null);
       setClinicalNotes("");
+      setReferringDoctor("");
     }
   }, [isOpen, existingCase]);
 
-  const handleAiScan = useCallback(
-    async (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-
+  const runScan = useCallback(
+    async (file: File, fallbackUrl?: string) => {
       const lower = file.name.toLowerCase();
       const isPdf = lower.endsWith(".pdf");
       const isImage =
         lower.endsWith(".jpg") ||
         lower.endsWith(".jpeg") ||
         lower.endsWith(".png") ||
-        lower.endsWith(".webp");
+        lower.endsWith(".webp") ||
+        lower.endsWith(".svg");
 
       if (!isPdf && !isImage) {
-        alert("Please select a PDF or image (JPG, PNG, WebP).");
+        alert("Please select a PDF or image (JPG, PNG, WebP, SVG).");
         return;
       }
 
       setScanLoading(true);
       try {
+        let requestHref = fallbackUrl ?? null;
         const path = `uploads/${Date.now()}_${file.name}`;
         const { data: uploadData, error: uploadError } = await supabase.storage
           .from("requests")
           .upload(path, file, { contentType: file.type, upsert: false });
-
-        if (uploadError) {
-          console.error("Storage upload error:", uploadError);
-          alert("Upload failed: " + uploadError.message);
-          return;
+        if (!uploadError && uploadData) {
+          const { data } = supabase.storage.from("requests").getPublicUrl(uploadData.path);
+          requestHref = data.publicUrl;
         }
-
-        const {
-          data: { publicUrl },
-        } = supabase.storage.from("requests").getPublicUrl(uploadData.path);
-        setRequestUrl(publicUrl);
+        if (requestHref) setRequestUrl(requestHref);
 
         const formData = new FormData();
         formData.append("file", file);
-        const extracted = await scanMedicalRequest(formData);
-
-        if (extracted.patient_name) {
-          const parts = extracted.patient_name.trim().split(/\s+/);
-          if (parts.length >= 1 && !name.trim()) setName(parts[0] ?? "");
-          if (parts.length >= 2 && !surname.trim()) {
-            setSurname(parts.slice(1).join(" "));
-          } else if (parts.length === 1 && !surname.trim()) setSurname("");
+        let extracted = await scanMedicalRequest(formData);
+        if (extracted.ai_locked) {
+          await ensureAiAccess();
+          extracted = await scanMedicalRequest(formData);
         }
-        if (extracted.dob && !dob) setDob(extracted.dob);
-        if (extracted.specimen_type && !specimenType) {
-          const match = SPECIMEN_TYPES.find(
-            (t) =>
-              t.toLowerCase() === extracted.specimen_type?.toLowerCase()
-          );
-          if (match) setSpecimenType(match);
-          else setSpecimenType(extracted.specimen_type);
+
+        const replace = Boolean(fallbackUrl);
+        if (extracted.patient_name && (replace || !name.trim() || !surname.trim())) {
+          const parts = extracted.patient_name.trim().split(/\s+/);
+          if (parts.length >= 1 && (replace || !name.trim())) setName(parts[0] ?? "");
+          if (parts.length >= 2 && (replace || !surname.trim())) {
+            setSurname(parts.slice(1).join(" "));
+          }
+        }
+        if (extracted.dob && (replace || !dob)) setDob(extracted.dob);
+        if (extracted.specimen_type && (replace || !specimenType)) {
+          setSpecimenType(specimenChoice(extracted.specimen_type));
         }
         if (extracted.clinical_notes) setClinicalNotes(extracted.clinical_notes);
+        if (extracted.doctor_name && (replace || !referringDoctor.trim())) {
+          setReferringDoctor(extracted.doctor_name);
+        }
 
         setScanToast(true);
         setTimeout(() => setScanToast(false), 3000);
       } catch (err) {
-        console.error("AI scan error:", err);
         const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes("cancelled")) return;
+        console.error("AI scan error:", err);
         const isQuota =
           msg === "AI_QUOTA_EXCEEDED" ||
           msg.includes("429") ||
           msg.toLowerCase().includes("quota") ||
           msg.toLowerCase().includes("resource exhausted");
         if (isQuota) {
-          setErrorToast("⚠️ AI is busy (Quota Limit). Please wait 1 minute.");
+          setErrorToast("AI is busy. Please wait a minute.");
           setTimeout(() => setErrorToast(null), 5000);
         } else {
-          alert(err instanceof Error ? err.message : "AI scan failed.");
+          alert(err instanceof Error ? err.message : "The request could not be read.");
         }
       } finally {
         setScanLoading(false);
-        e.target.value = "";
       }
     },
-    [name, surname, dob, specimenType]
+    [name, surname, dob, specimenType, referringDoctor]
+  );
+
+  const handleAiScan = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      await runScan(file);
+    },
+    [runScan]
+  );
+
+  const openDemoForm = useCallback(
+    async (href: string) => {
+      const response = await fetch(href);
+      if (!response.ok) {
+        alert("The synthetic form could not be opened.");
+        return;
+      }
+      const blob = await response.blob();
+      const filename = href.split("/").pop() || "request.pdf";
+      const type = filename.endsWith(".svg") ? "image/svg+xml" : blob.type || "application/pdf";
+      await runScan(new File([blob], filename, { type }), href);
+    },
+    [runScan]
   );
 
   const handlePdfUpload = useCallback(
@@ -440,6 +473,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
             specimen_type: specimenType,
             request_url: requestUrl || null,
             clinical_info: clinicalNotes.trim() || null,
+            origin: referringDoctor.trim() || null,
             is_urgent: isUrgent,
           })
           .eq("id", caseId);
@@ -506,6 +540,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
             status: "registered",
             request_url: requestUrl || null,
             clinical_info: clinicalNotes.trim() || null,
+            origin: referringDoctor.trim() || null,
             is_urgent: isUrgent,
             created_at: new Date().toISOString(),
           })
@@ -560,6 +595,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
         setSpecimens([{ label: "A", description: "" }]);
         setRequestUrl(null);
         setClinicalNotes("");
+        setReferringDoctor("");
       }
     } catch (err: unknown) {
       console.error("❌ UNEXPECTED ERROR:", err);
@@ -609,6 +645,32 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
               </label>
             </section>
 
+            <section className="space-y-3">
+              <div>
+                <h3 className="text-sm font-semibold uppercase tracking-wider text-zinc-400">
+                  Sample requests
+                </h3>
+                <p className="mt-1 text-xs text-zinc-500">Fills the form. No model call.</p>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {DEMO_REQUEST_FORMS.map((form) => (
+                  <button
+                    key={form.id}
+                    type="button"
+                    disabled={scanLoading}
+                    onClick={() => void openDemoForm(form.href)}
+                    className="flex min-h-[88px] flex-col justify-between rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-3 text-left transition-colors hover:border-blue-500 hover:bg-zinc-800 disabled:opacity-50"
+                  >
+                    <span className="text-[11px] font-medium uppercase tracking-wider text-blue-300">
+                      {form.kind === "typed" ? "Typed" : form.kind === "handwritten" ? "Handwritten" : "Photograph"}
+                    </span>
+                    <span className="mt-2 block text-sm font-medium leading-snug text-zinc-100">{form.specimen}</span>
+                    <span className="mt-1 block text-xs text-zinc-400">{form.patient}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+
             {/* AI Scan - hidden when AI_PROVIDER is none */}
             {aiEnabled && (
               <section className="space-y-2">
@@ -625,11 +687,11 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
                     )}
                   </span>
                   <span className="text-xs text-zinc-500">
-                    PDF or Image (JPG, PNG, WebP)
+                    PDF, photo or SVG
                   </span>
                   <Input
                     type="file"
-                    accept=".pdf,.jpg,.jpeg,.png,.webp"
+                    accept=".pdf,.jpg,.jpeg,.png,.webp,.svg"
                     onChange={handleAiScan}
                     disabled={scanLoading}
                     className="hidden"
@@ -646,12 +708,12 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
             {/* PDF Import (regex fallback) */}
             <section className="space-y-2">
               <Label className="text-zinc-400">
-                Import Request (PDF)
+                Typed PDF, without AI
               </Label>
-              <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-zinc-700 bg-zinc-900/50 py-4 transition-colors hover:border-zinc-600 hover:bg-zinc-900">
-                <Upload className="size-6 text-zinc-500" />
+              <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-zinc-700 bg-zinc-900/40 py-3 transition-colors hover:border-zinc-600 hover:bg-zinc-900">
+                <Upload className="size-5 text-zinc-500" />
                 <span className="text-xs text-zinc-400">
-                  {pdfLoading ? "Processing..." : "PDF (regex extraction)"}
+                  {pdfLoading ? "Reading..." : "Choose a PDF"}
                 </span>
                 <Input
                   type="file"
@@ -721,6 +783,19 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
               </div>
             </section>
 
+            <section className="space-y-2">
+              <Label htmlFor="referringDoctor" className="text-zinc-400">
+                Referring doctor
+              </Label>
+              <Input
+                id="referringDoctor"
+                value={referringDoctor}
+                onChange={(e) => setReferringDoctor(e.target.value)}
+                placeholder="Filled by the request scan"
+                className="border-zinc-800 bg-zinc-900 text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-700"
+              />
+            </section>
+
             {/* Clinical Notes */}
             <section className="space-y-2">
               <Label htmlFor="clinicalNotes" className="text-zinc-400">
@@ -752,7 +827,10 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
                   className="flex h-10 w-full rounded-md border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 focus:border-zinc-700 focus:outline-none"
                 >
                   <option value="">Select...</option>
-                  {SPECIMEN_TYPES.map((t) => (
+                  {(specimenType && !SPECIMEN_TYPES.includes(specimenType)
+                    ? [specimenType, ...SPECIMEN_TYPES]
+                    : SPECIMEN_TYPES
+                  ).map((t) => (
                     <option key={t} value={t}>
                       {t}
                     </option>

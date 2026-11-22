@@ -10,6 +10,7 @@ import {
   Users,
   Microscope,
   Receipt,
+  ClipboardList,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -21,6 +22,7 @@ const dockItems = [
   { role: "coordinator", icon: Users, label: "Coord" },
   { role: "pathologist", icon: Microscope, label: "Pathologist" },
   { role: "billing", icon: Receipt, label: "Billing" },
+  { role: "office", icon: ClipboardList, label: "Office" },
 ] as const;
 
 function isRoleActive(role: string, pathname: string): boolean {
@@ -39,6 +41,8 @@ function isRoleActive(role: string, pathname: string): boolean {
       return pathname.startsWith("/diagnosis");
     case "billing":
       return pathname.startsWith("/billing");
+    case "office":
+      return pathname.startsWith("/office");
     default:
       return false;
   }
@@ -46,49 +50,38 @@ function isRoleActive(role: string, pathname: string): boolean {
 
 export function BottomDock() {
   const pathname = usePathname();
+  if (pathname.startsWith("/login") || pathname.startsWith("/seed")) return null;
 
   return (
     <nav
-      className="fixed bottom-6 left-1/2 z-[100] flex -translate-x-1/2 items-center gap-1 rounded-2xl border border-white/10 bg-zinc-900/90 px-2 py-2 shadow-2xl backdrop-blur-2xl print:hidden"
+      className="grid shrink-0 grid-cols-8 border-t border-zinc-800 bg-zinc-950 px-1 py-1 print:hidden"
       aria-label="Role navigation"
     >
       {dockItems.map(({ role, icon: Icon, label }) => {
         const active = isRoleActive(role, pathname);
-        const href =
-          role === "home"
-            ? "/"
-            : role === "pathologist"
-              ? "/diagnosis"
-              : role === "acceptance"
-                ? "/acceptance"
-                : role === "macro"
-                  ? "/macro"
-                  : role === "micro"
-                    ? "/micro"
-                    : role === "coordinator"
-                      ? "/coordinator"
-                      : role === "billing"
-                        ? "/billing"
-                        : `/dashboard?role=${role}`;
+        const href = {
+          home: "/",
+          acceptance: "/acceptance",
+          macro: "/macro",
+          micro: "/micro",
+          coordinator: "/coordinator",
+          pathologist: "/diagnosis",
+          billing: "/billing",
+          office: "/office",
+        }[role];
 
         return (
           <Link
             key={role}
             href={href}
-            className={cn(
-              "group relative flex flex-col items-center gap-0.5 rounded-xl px-3 py-2 transition-transform duration-200 hover:scale-110",
-              active
-                ? "scale-110 bg-blue-500/30 text-white ring-2 ring-blue-400/60"
-                : "text-zinc-300 hover:bg-white/10 hover:text-white"
-            )}
             title={label}
+            className={cn(
+              "flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-center text-[10px] font-medium leading-tight text-zinc-400 transition-colors hover:bg-zinc-900 hover:text-zinc-100 sm:text-[11px]",
+              active && "bg-blue-600 text-white hover:bg-blue-600 hover:text-white"
+            )}
           >
-            <Icon className={cn("size-5", active && "drop-shadow-[0_0_6px_rgba(96,165,250,0.8)]")} />
-            <span className="text-[10px] font-medium">{label}</span>
-            {/* Tooltip on hover */}
-            <span className="pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 rounded-md bg-zinc-800 px-2 py-1 text-xs text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100">
-              {label}
-            </span>
+            <Icon className="size-5 shrink-0" />
+            <span className="max-w-full">{label}</span>
           </Link>
         );
       })}

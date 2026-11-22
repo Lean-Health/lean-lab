@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useMemo, useCallback } from "react";
 import { useSearchParams } from "next/navigation";
+import { usesFoundationApi } from "@/lib/data-mode";
 import { supabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -12,6 +13,7 @@ import {
   CASE_STATUS_LABELS,
   normalizeStatus,
 } from "@/core/domain/case-lifecycle";
+import { DueMark } from "@/components/workflow/DueMark";
 import {
   averageAgeOfOpenCases,
   bottleneck as findBottleneck,
@@ -41,6 +43,7 @@ interface CaseRow {
   dob?: string | null;
   created_at?: string | null;
   is_urgent?: boolean | null;
+  due_at?: string | null;
 }
 
 function formatDob(dob: string | null | undefined): string {
@@ -102,11 +105,11 @@ export function CoordinatorContent() {
     setPathologists((data ?? []) as Pathologist[]);
   }, []);
 
-  const loadCases = async () => {
-    setLoading(true);
+  const loadCases = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     const { data, error } = await supabase
       .from("cases")
-      .select("id, patient_name, status, specimen_type, assigned_pathologist, dob, created_at, is_urgent")
+      .select("id, patient_name, status, specimen_type, assigned_pathologist, dob, created_at, is_urgent, due_at, complexity")
       .order("created_at", { ascending: false });
 
     if (error) {
@@ -117,14 +120,24 @@ export function CoordinatorContent() {
     }
     setLoadedAt(new Date());
     setLoading(false);
-  };
-
-  useEffect(() => {
-    loadCases();
   }, []);
 
   useEffect(() => {
-    loadPathologists();
+    const first = window.setTimeout(() => {
+      void loadCases();
+    }, 0);
+    const timer = setInterval(() => loadCases(true), 2000);
+    return () => {
+      window.clearTimeout(first);
+      clearInterval(timer);
+    };
+  }, [loadCases]);
+
+  useEffect(() => {
+    const first = window.setTimeout(() => {
+      void loadPathologists();
+    }, 0);
+    return () => window.clearTimeout(first);
   }, [loadPathologists]);
 
   const awaitingMacro = useMemo(
@@ -223,6 +236,25 @@ export function CoordinatorContent() {
   }, [cases, explorerPathologist, explorerStatus, explorerIntakeDate, loadedAt]);
 
   const handleAutoDistribute = useCallback(async () => {
+    if (unassignedCases.length === 0) return;
+    setDistributing(true);
+    if (usesFoundationApi()) {
+      const reasons: string[] = [];
+      for (const item of unassignedCases) {
+        const response = await fetch("/api/foundation", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "suggest", caseId: item.id, apply: true }),
+        });
+        const body = await response.json();
+        if (body.data?.reason) reasons.push(`${item.id}: ${body.data.reason}`);
+      }
+      await loadCases(true);
+      setToast(reasons[0] ?? "No pathologist was available.");
+      setTimeout(() => setToast(null), 4000);
+      setDistributing(false);
+      return;
+    }
     const activePathologists = pathologists.filter((p) => p.is_active);
     if (unassignedCases.length === 0 || activePathologists.length === 0) return;
 
@@ -257,7 +289,7 @@ export function CoordinatorContent() {
     setToast("Cases assigned to the least loaded pathologists, urgent first.");
     setTimeout(() => setToast(null), 3000);
     setDistributing(false);
-  }, [unassignedCases, pathologists, cases]);
+  }, [unassignedCases, pathologists, cases, loadCases]);
 
   const handleAssign = async (caseId: string) => {
     const pathologist = selectedPathologist[caseId];
@@ -322,7 +354,7 @@ export function CoordinatorContent() {
   return (
     <div
       className={cn(
-        "flex min-h-screen flex-col bg-zinc-950",
+        "flex min-h-full flex-col bg-zinc-950",
         inter.variable
       )}
       style={{ fontFamily: "var(--font-inter), sans-serif" }}
@@ -346,14 +378,14 @@ export function CoordinatorContent() {
       </header>
 
       {/* Main - Two columns (desk) or full width (analytics/explorer) */}
-      <div className="flex flex-1 min-h-0">
+      <div className="flex min-h-0 flex-1 flex-col xl:flex-row">
         {view === "desk" && (
           <>
         {/* Left - Main content */}
-        <main className="flex-1 overflow-auto px-8 py-10">
+        <main className="min-w-0 flex-1 overflow-auto px-6 py-8 xl:px-8 xl:py-10">
           <div className="mx-auto max-w-4xl space-y-10">
             {/* KPI Ribbon */}
-            <section className="grid grid-cols-1 gap-6 sm:grid-cols-3">
+            <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 min-[1100px]:grid-cols-3">
               <div
                 className={cn(
                   statCardBase,
@@ -437,7 +469,7 @@ export function CoordinatorContent() {
                       >
                         <div className="min-w-0 shrink">
                           <p className="font-medium text-zinc-100">
-                            {c.patient_name}
+                            {c.patient_name || c.id} <DueMark dueAt={c.due_at} />
                           </p>
                           <p className="font-mono text-sm text-zinc-500">
                             {c.id}
@@ -508,7 +540,7 @@ export function CoordinatorContent() {
                               {c.id}
                             </p>
                             <p className="font-medium text-zinc-100">
-                              {c.patient_name}
+                              {c.patient_name || c.id} <DueMark dueAt={c.due_at} />
                             </p>
                           </div>
                           <div className="flex flex-wrap items-center gap-3 text-sm text-zinc-400">
@@ -602,7 +634,7 @@ export function CoordinatorContent() {
         </main>
 
         {/* Right - Pathologist Workload */}
-        <aside className="w-72 shrink-0 border-l border-zinc-800/80 bg-zinc-950/50 p-6 backdrop-blur-sm">
+        <aside className="w-full shrink-0 border-t border-zinc-800/80 bg-zinc-950/50 p-6 backdrop-blur-sm xl:w-72 xl:border-l xl:border-t-0">
           <h3 className="mb-4 flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-zinc-500">
             <Users className="size-4" />
             Pathologist Workload
@@ -658,7 +690,7 @@ export function CoordinatorContent() {
               </div>
 
               {/* KPI Cards */}
-              <section className="grid grid-cols-1 gap-6 sm:grid-cols-3">
+              <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 min-[1100px]:grid-cols-3">
                 <div className={cn(statCardBase, "flex flex-col gap-2 border-emerald-500/20 bg-emerald-500/5")}>
                   <span className="text-xs font-medium uppercase tracking-wider text-emerald-400">
                     Average Age of Open Cases
@@ -822,7 +854,7 @@ export function CoordinatorContent() {
                         return (
                           <tr key={c.id} className="border-b border-zinc-700/60 transition-colors hover:bg-zinc-800/30">
                             <td className="px-6 py-4 font-mono text-sm text-zinc-300">{c.id}</td>
-                            <td className="px-6 py-4 font-medium text-zinc-100">{c.patient_name}</td>
+                            <td className="px-6 py-4 font-medium text-zinc-100">{c.patient_name || c.id} <DueMark dueAt={c.due_at} /></td>
                             <td className="px-6 py-4">
                               <span className={cn(
                                 "inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium",

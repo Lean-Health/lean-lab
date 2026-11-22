@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useMemo } from "react";
 import Link from "next/link";
-import { CheckCircle2, Play, Eye, Printer } from "lucide-react";
+import { CheckCircle2, Eye, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -16,6 +16,9 @@ import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
 import { Inter } from "next/font/google";
+import { DueMark } from "@/components/workflow/DueMark";
+import { LabScanBar } from "@/components/workflow/LabScanBar";
+import { isOnLabWorklist, labWorklistBadge } from "@/core/domain/demo-flow";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
@@ -50,6 +53,7 @@ interface CaseRow {
   status: CaseStatus;
   specimen_type: string | null;
   created_at: string;
+  due_at?: string | null;
   assigned_pathologist?: string | null;
   specimens?: SpecimenRow[];
 }
@@ -59,11 +63,11 @@ export default function MicroStationPage() {
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
-  const loadCases = async () => {
-    setLoading(true);
+  const loadCases = async (silent = false) => {
+    if (!silent) setLoading(true);
     const { data, error } = await supabase
       .from("cases")
-      .select("id, patient_name, status, specimen_type, created_at, assigned_pathologist, specimens(id, blocks(id, slides(id, block_id, status)))")
+      .select("id, patient_name, status, specimen_type, created_at, due_at, assigned_pathologist, specimens(id, blocks(id, slides(id, block_id, status)))")
       .in("status", ["macro_done", "processing", "diagnosis_pending"])
       .order("created_at", { ascending: false });
 
@@ -78,24 +82,32 @@ export default function MicroStationPage() {
   };
 
   useEffect(() => {
-    loadCases();
+    const first = window.setTimeout(() => {
+      void loadCases();
+    }, 0);
+    const timer = setInterval(() => loadCases(true), 2000);
+    return () => {
+      window.clearTimeout(first);
+      clearInterval(timer);
+    };
   }, []);
 
-  const hasPendingSlide = (c: CaseRow): boolean => {
+  const pendingSlides = (c: CaseRow): number => {
     const slides =
       c.specimens?.flatMap((s) =>
         (s.blocks ?? []).flatMap((b) => b.slides ?? [])
       ) ?? [];
-    return slides.some((s) => s.status === "pending");
+    return slides.filter((s) => s.status === "pending").length;
   };
 
   const activeQueue = useMemo(() => {
-    const macroDone = cases.filter((c) => c.status === "macro_done");
-    const processingWithPending = cases.filter(
-      (c) =>
-        c.status === "processing" && hasPendingSlide(c)
+    const visible = cases.filter((c) =>
+      isOnLabWorklist({ status: c.status, pendingSlides: pendingSlides(c) })
     );
-    return [...processingWithPending, ...macroDone];
+    return [
+      ...visible.filter((c) => c.status === "processing"),
+      ...visible.filter((c) => c.status !== "processing"),
+    ];
   }, [cases]);
 
   const completedToday = useMemo(
@@ -108,7 +120,7 @@ export default function MicroStationPage() {
 
   const formatLastUpdated = (d: Date | null) => {
     if (!d) return "—";
-    return d.toLocaleTimeString("it-IT", {
+    return d.toLocaleTimeString("en-GB", {
       hour: "2-digit",
       minute: "2-digit",
       second: "2-digit",
@@ -118,7 +130,7 @@ export default function MicroStationPage() {
   return (
     <div
       className={cn(
-        "flex min-h-screen flex-col bg-zinc-950",
+        "flex min-h-full flex-col bg-zinc-950",
         inter.variable
       )}
       style={{ fontFamily: "var(--font-inter), sans-serif" }}
@@ -141,6 +153,7 @@ export default function MicroStationPage() {
       {/* Main Content */}
       <main className="flex-1 overflow-auto px-8 py-10">
         <div className="mx-auto max-w-5xl space-y-12">
+          <LabScanBar />
           {/* KPI Top Bar */}
           <section className="grid grid-cols-1 gap-6 sm:grid-cols-2">
             <div className={cn(statCardBase, "flex flex-col gap-2")}>
@@ -153,7 +166,7 @@ export default function MicroStationPage() {
             </div>
             <div className={cn(statCardBase, "flex flex-col gap-2")}>
               <span className="text-xs font-medium uppercase tracking-wider text-zinc-500">
-                Completed Today
+                Ready for diagnosis
               </span>
               <span className="text-4xl font-bold tracking-tight text-zinc-50">
                 {completedToday.length}
@@ -206,17 +219,23 @@ export default function MicroStationPage() {
                           {c.id}
                         </TableCell>
                         <TableCell className="px-6 py-4 font-medium text-zinc-100">
-                          {c.patient_name}
+                          {c.patient_name || c.id} <DueMark dueAt={c.due_at} />
                         </TableCell>
                         <TableCell className="px-6 py-4 text-sm text-zinc-400">
                           {c.specimen_type ?? "—"}
                         </TableCell>
                         <TableCell className="px-6 py-4">
-                          {c.status === "processing" && c.assigned_pathologist ? (
+                          {labWorklistBadge({
+                            status: c.status,
+                            assigned: Boolean(c.assigned_pathologist),
+                          }) === "additional" ? (
                             <Badge className="rounded-full bg-amber-500/30 text-amber-300 border-amber-500/50">
                               Additional Request
                             </Badge>
-                          ) : c.status === "processing" ? (
+                          ) : labWorklistBadge({
+                            status: c.status,
+                            assigned: Boolean(c.assigned_pathologist),
+                          }) === "new" ? (
                             <Badge className="rounded-full bg-amber-500/20 text-amber-400 border-amber-500/40">
                               New Request
                             </Badge>
@@ -287,7 +306,7 @@ export default function MicroStationPage() {
                           {c.id}
                         </TableCell>
                         <TableCell className="px-6 py-3 font-medium text-zinc-400">
-                          {c.patient_name}
+                          {c.patient_name} <DueMark dueAt={c.due_at} />
                         </TableCell>
                         <TableCell className="px-6 py-3 text-sm text-zinc-500">
                           {c.specimen_type ?? "—"}

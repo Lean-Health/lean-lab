@@ -42,7 +42,16 @@ function isStainType(value: string): value is StainType {
   return value in DEMO_PRICE_LIST.stains;
 }
 
-export function buildInvoiceLines(specimens: BillableSpecimen[]): InvoiceLine[] {
+export interface PriceBook {
+  firstSpecimen: number;
+  additionalSpecimen: number;
+  stains: Record<string, number>;
+}
+
+export function buildInvoiceLines(
+  specimens: BillableSpecimen[],
+  book: PriceBook = DEMO_PRICE_LIST
+): InvoiceLine[] {
   const lines: InvoiceLine[] = [];
   const sorted = [...specimens].sort((a, b) => a.label.localeCompare(b.label));
 
@@ -50,14 +59,13 @@ export function buildInvoiceLines(specimens: BillableSpecimen[]): InvoiceLine[] 
     lines.push({
       description: "Surgical pathology examination",
       quantity: 1,
-      unitPrice: DEMO_PRICE_LIST.firstSpecimen,
-      amount: DEMO_PRICE_LIST.firstSpecimen,
+      unitPrice: book.firstSpecimen,
+      amount: book.firstSpecimen,
     });
   }
 
   sorted.forEach((specimen, index) => {
-    const unitPrice =
-      index === 0 ? DEMO_PRICE_LIST.firstSpecimen : DEMO_PRICE_LIST.additionalSpecimen;
+    const unitPrice = index === 0 ? book.firstSpecimen : book.additionalSpecimen;
     const type = specimen.description?.trim();
     lines.push({
       description: `Specimen ${specimen.label}${type ? ` – ${type}` : ""}, gross and microscopic examination`,
@@ -78,7 +86,7 @@ export function buildInvoiceLines(specimens: BillableSpecimen[]): InvoiceLine[] 
   }
 
   for (const [stain, quantity] of stainCounts) {
-    const unitPrice = DEMO_PRICE_LIST.stains[stain];
+    const unitPrice = book.stains[stain] ?? DEMO_PRICE_LIST.stains[stain];
     lines.push({
       description: STAIN_DESCRIPTIONS[stain],
       quantity,

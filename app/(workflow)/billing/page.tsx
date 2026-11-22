@@ -3,7 +3,9 @@
 import { useEffect, useState, useCallback } from "react";
 import { Receipt, FileText, FileDown } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { usesFoundationApi } from "@/lib/data-mode";
 import { supabase } from "@/lib/supabase";
+import { DueMark } from "@/components/workflow/DueMark";
 import type { BillingStatus } from "@/core/domain/case-lifecycle";
 import {
   buildInvoiceLines,
@@ -18,6 +20,7 @@ interface CaseRow {
   billing_status: BillingStatus;
   dob?: string | null;
   created_at: string;
+  due_at?: string | null;
   specimens?: BillableSpecimen[] | null;
 }
 
@@ -66,7 +69,7 @@ export default function BillingPage() {
     const { data, error } = await supabase
       .from("cases")
       .select(
-        "id, patient_name, billing_status, dob, created_at, specimens(label, description, blocks(slides(stain_type)))"
+        "id, patient_name, billing_status, dob, created_at, due_at, specimens(label, description, blocks(slides(stain_type)))"
       )
       .eq("status", "reported")
       .order("created_at", { ascending: false });
@@ -81,11 +84,26 @@ export default function BillingPage() {
   }, []);
 
   useEffect(() => {
-    loadCases();
+    const first = window.setTimeout(() => {
+      void loadCases();
+    }, 0);
+    return () => window.clearTimeout(first);
   }, [loadCases]);
 
-  const handlePrepareInvoice = () => {
+  const handlePrepareInvoice = async () => {
     if (!selectedCase) return;
+    if (usesFoundationApi()) {
+      const response = await fetch("/api/foundation", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "invoice", caseId: selectedCase.id }),
+      });
+      const body = await response.json();
+      if (response.ok && Array.isArray(body.lines)) {
+        setInvoiceLines(body.lines);
+        return;
+      }
+    }
     setInvoiceLines(buildInvoiceLines(selectedCase.specimens ?? []));
   };
 
@@ -113,7 +131,7 @@ export default function BillingPage() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-zinc-950 print:bg-white">
+    <div className="flex h-full min-h-0 flex-col bg-zinc-950 print:bg-white">
       {/* Header - hidden in print */}
       <header className="sticky top-0 z-40 flex items-center justify-between border-b border-zinc-800/80 bg-zinc-950/80 px-6 py-4 backdrop-blur-md print:hidden">
         <div>
@@ -127,9 +145,9 @@ export default function BillingPage() {
       </header>
 
       {/* Master-Detail Layout */}
-      <div className="flex flex-1 min-h-0">
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         {/* Left Column - Case List */}
-        <aside className="w-80 shrink-0 border-r border-zinc-800/80 bg-zinc-900/30 overflow-auto print:hidden">
+        <aside className="w-full shrink-0 overflow-auto border-b border-zinc-800/80 bg-zinc-900/30 print:hidden lg:w-80 lg:border-b-0 lg:border-r">
           <div className="p-4 space-y-2">
             <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-500 mb-4">
               Signed Cases
@@ -157,7 +175,7 @@ export default function BillingPage() {
                   )}
                 >
                   <p className="font-medium text-zinc-100 truncate">
-                    {c.patient_name}
+                    {c.patient_name} <DueMark dueAt={c.due_at} />
                   </p>
                   <p className="font-mono text-xs text-zinc-400 mt-0.5">
                     {c.id}
@@ -179,7 +197,7 @@ export default function BillingPage() {
         </aside>
 
         {/* Right Column - Invoice Preview */}
-        <main className="flex-1 overflow-auto p-8 print:p-0">
+        <main className="min-h-0 flex-1 overflow-auto p-6 print:overflow-visible print:p-0 sm:p-8">
           {!selectedCase ? (
             <div className="flex h-full min-h-[400px] items-center justify-center">
               <div className="text-center">
@@ -195,6 +213,9 @@ export default function BillingPage() {
           ) : invoiceLines ? (
             <div className="flex flex-col items-center print:block">
               {/* Download PDF Button - hidden in print */}
+              <p className="mb-4 w-full max-w-2xl rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm text-amber-200 print:hidden">
+                Demo price list. Not a real fee schedule.
+              </p>
               <div className="w-full max-w-2xl mb-6 print:hidden flex justify-end">
                 <button
                   type="button"
