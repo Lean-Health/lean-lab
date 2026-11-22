@@ -3,7 +3,7 @@ import { buildReportDocument } from "@/core/domain/report-document";
 import { demoRequestUrl } from "@/lib/demo-forms";
 
 describe("histology report", () => {
-  it("includes the lab sections, the signer and the demonstration footer", () => {
+  it("includes the lab sections and the signer", () => {
     const report = buildReportDocument({
       patientName: "Giulia Marchetti",
       dob: "02/11/1975",
@@ -22,7 +22,7 @@ describe("histology report", () => {
       signedAt: "17/11/2026, 23:00",
     });
 
-    expect(report.title).toBe("Lean Lab histology report");
+    expect(report.title).toBe("Histology report");
     expect(report.identity.join(" ")).toContain("Giulia Marchetti");
     expect(report.sections.map((section) => section.title)).toEqual([
       "Specimens",
@@ -35,7 +35,7 @@ describe("histology report", () => {
     ]);
     expect(report.signer).toBe("Dr. Ada Klein");
     expect(report.signatures).toEqual([{ role: "Pathologist", name: "Dr. Ada Klein", at: "17/11/2026, 23:00" }]);
-    expect(report.footer).toBe("Demonstration report");
+    expect(report.footer).toBe("Signed report");
   });
 
   it("prints the resident and the senior when both have signed", () => {

@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useCallback, createElement } from "react";
-import { createRoot } from "react-dom/client";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import QRCode from "react-qr-code";
 import { Upload, ScanLine, Loader2, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,7 +10,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { extractDataFromPdf } from "@/app/actions/process-pdf";
 import { scanMedicalRequest } from "@/app/actions/scan-request";
 import { ensureAiAccess } from "@/components/workflow/AiGate";
-import { DEMO_REQUEST_FORMS } from "@/lib/demo-forms";
+import { requestHasFields } from "@/lib/request-form";
+import { specimenCode } from "@/lib/case-labels";
+import { renderQrSvg } from "@/components/workflow/render-qr";
 import {
   Sheet,
   SheetContent,
@@ -122,24 +123,6 @@ function formatDob(dob: string): string {
   const month = String(d.getMonth() + 1).padStart(2, "0");
   const year = d.getFullYear();
   return `${day}/${month}/${year}`;
-}
-
-/** Render a QR as inline SVG locally (no network). */
-async function renderQrSvg(value: string, size = 60): Promise<string> {
-  const container = document.createElement("div");
-  container.style.cssText =
-    "position:fixed;left:-9999px;top:0;width:0;height:0;overflow:hidden;";
-  document.body.appendChild(container);
-  const root = createRoot(container);
-  root.render(createElement(QRCode, { value, size, level: "M" }));
-  await new Promise<void>((resolve) => {
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-  });
-  const svg = container.querySelector("svg");
-  const html = svg ? svg.outerHTML : "";
-  root.unmount();
-  container.remove();
-  return html;
 }
 
 async function printLabels(
@@ -376,24 +359,6 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
     [runScan]
   );
 
-  const openDemoForm = useCallback((href: string) => {
-    const known = DEMO_REQUEST_FORMS.find((form) => form.href === href);
-    if (!known) {
-      alert("The synthetic form could not be opened.");
-      return;
-    }
-    const parts = known.patient.trim().split(/\s+/);
-    setName(parts[0] ?? "");
-    setSurname(parts.slice(1).join(" "));
-    setDob(known.dob);
-    setSpecimenType(specimenChoice(known.specimen));
-    setClinicalNotes(known.clinical);
-    setReferringDoctor(known.prescriber);
-    setRequestUrl(href);
-    setScanToast(true);
-    window.setTimeout(() => setScanToast(false), 3000);
-  }, []);
-
   const handlePdfUpload = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
@@ -401,48 +366,45 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
 
       setPdfLoading(true);
       try {
-        const path = `uploads/${Date.now()}_${file.name}`;
-        const { data: uploadData, error: uploadError } = await supabase.storage
-          .from("requests")
-          .upload(path, file, { contentType: file.type, upsert: false });
-
-        if (uploadError) {
-          console.error("Storage upload error:", uploadError);
-          alert("Upload failed: " + uploadError.message);
-          return;
-        }
-
-        const {
-          data: { publicUrl },
-        } = supabase.storage.from("requests").getPublicUrl(uploadData.path);
-        setRequestUrl(publicUrl);
-
         const formData = new FormData();
         formData.append("file", file);
         const extracted = await extractDataFromPdf(formData);
-
+        if (!requestHasFields(extracted)) {
+          setErrorToast("This PDF has no readable text. A photograph of a form cannot be read here.");
+          setTimeout(() => setErrorToast(null), 5000);
+          return;
+        }
         if (extracted.patientName) {
           const parts = extracted.patientName.trim().split(/\s+/);
-          if (parts.length >= 1 && !name.trim()) setName(parts[0] ?? "");
-          if (parts.length >= 2 && !surname.trim()) {
-            setSurname(parts.slice(1).join(" "));
-          } else if (parts.length === 1 && !surname.trim()) {
-            setSurname("");
-          }
+          setName(parts[0] ?? "");
+          setSurname(parts.slice(1).join(" "));
         }
-        if (extracted.dob && !dob) setDob(extracted.dob);
+        if (extracted.dob) setDob(extracted.dob);
+        if (extracted.doctorName) setReferringDoctor(extracted.doctorName);
+        if (extracted.specimenType) setSpecimenType(specimenChoice(extracted.specimenType));
+        if (extracted.clinicalNotes) setClinicalNotes(extracted.clinicalNotes);
+
+        const path = `uploads/${Date.now()}_${file.name}`;
+        const { data: uploadData, error: uploadError } = await supabase.storage
+          .from("requests")
+          .upload(path, file, { contentType: file.type || "application/pdf", upsert: false });
+        if (!uploadError && uploadData) {
+          const { data } = supabase.storage.from("requests").getPublicUrl(uploadData.path);
+          setRequestUrl(data.publicUrl);
+        }
 
         setPdfToast(true);
         setTimeout(() => setPdfToast(false), 3000);
       } catch (err) {
         console.error("PDF processing error:", err);
-        alert(err instanceof Error ? err.message : "PDF processing failed.");
+        setErrorToast(err instanceof Error ? err.message : "PDF processing failed.");
+        setTimeout(() => setErrorToast(null), 5000);
       } finally {
         setPdfLoading(false);
         e.target.value = "";
       }
     },
-    [name, surname, dob]
+    []
   );
 
   const handleSubmit = async () => {
@@ -507,6 +469,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
             case_id: caseId,
             label: s.label.trim(),
             description: s.description.trim() || null,
+            qr_code_string: specimenCode(caseId, s.label.trim()),
           }));
 
         if (specimensToInsert.length > 0) {
@@ -568,6 +531,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
             case_id: insertedCaseId,
             label: s.label.trim(),
             description: s.description.trim() || null,
+            qr_code_string: specimenCode(insertedCaseId, s.label.trim()),
           }));
 
         const { error: specimensError } = await supabase
@@ -648,32 +612,6 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
               </label>
             </section>
 
-            <section className="space-y-3">
-              <div>
-                <h3 className="text-sm font-semibold uppercase tracking-wider text-zinc-400">
-                  Sample requests
-                </h3>
-                <p className="mt-1 text-xs text-zinc-500">Fills the form. No model call.</p>
-              </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                {DEMO_REQUEST_FORMS.map((form) => (
-                  <button
-                    key={form.id}
-                    type="button"
-                    disabled={scanLoading}
-                    onClick={() => void openDemoForm(form.href)}
-                    className="flex min-h-[88px] flex-col justify-between rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-3 text-left transition-colors hover:border-blue-500 hover:bg-zinc-800 disabled:opacity-50"
-                  >
-                    <span className="text-[11px] font-medium uppercase tracking-wider text-blue-300">
-                      {form.kind === "typed" ? "Typed" : form.kind === "handwritten" ? "Handwritten" : "Photograph"}
-                    </span>
-                    <span className="mt-2 block text-sm font-medium leading-snug text-zinc-100">{form.specimen}</span>
-                    <span className="mt-1 block text-xs text-zinc-400">{form.patient}</span>
-                  </button>
-                ))}
-              </div>
-            </section>
-
             {/* AI Scan - hidden when AI_PROVIDER is none */}
             {aiEnabled && (
               <section className="space-y-2">
@@ -710,12 +648,15 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
 
             {/* PDF Import (regex fallback) */}
             <section className="space-y-2">
-              <Label className="text-zinc-400">
-                Typed PDF, without AI
-              </Label>
-              <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-zinc-700 bg-zinc-900/40 py-3 transition-colors hover:border-zinc-600 hover:bg-zinc-900">
-                <Upload className="size-5 text-zinc-500" />
-                <span className="text-xs text-zinc-400">
+              <div>
+                <Label className="text-zinc-400">Request</Label>
+                <p className="mt-1 text-xs text-zinc-500">
+                  Choose the PDF. The name, date of birth, clinician, specimen and clinical text are read from the file.
+                </p>
+              </div>
+              <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-zinc-700 bg-zinc-900/40 py-6 transition-colors hover:border-zinc-500 hover:bg-zinc-900">
+                <Upload className="size-5 text-zinc-400" />
+                <span className="text-sm text-zinc-200">
                   {pdfLoading ? "Reading..." : "Choose a PDF"}
                 </span>
                 <Input
@@ -957,6 +898,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
                       <p className="font-mono text-xl font-bold text-black text-right mt-1">
                         {card.specimenLabel}
                       </p>
+                      <p className="font-mono text-[10px] text-zinc-700">{card.label}</p>
                     </div>
                   </div>
                 ))}

@@ -15,11 +15,11 @@ const ROLES: { id: Role; title: string; detail: string }[] = [
 ];
 
 const DAILY: { id: Section; title: string; detail: string }[] = [
-  { id: "typing", title: "Typing", detail: "Reports a pathologist dictated, waiting to be typed." },
-  { id: "delivery", title: "Sending", detail: "A signed report, prepared as a link for the clinician." },
-  { id: "quality", title: "Quality", detail: "A problem with a specimen or an identity, recorded with a reason." },
-  { id: "prices", title: "Prices", detail: "The fees used on the next invoice. An invoice already made keeps its lines." },
-  { id: "alerts", title: "Alerts", detail: "Warnings about cases. They do not contain patient names." },
+  { id: "typing", title: "Typing", detail: "The secretary types a report the pathologist dictated." },
+  { id: "delivery", title: "Sending", detail: "The secretary prepares the signed report for the clinician." },
+  { id: "quality", title: "Quality", detail: "The secretary or the coordinator records a problem with a specimen or an identity." },
+  { id: "prices", title: "Prices", detail: "The administrator sets the fees. The secretary uses them on the next invoice. An invoice already made keeps its lines." },
+  { id: "alerts", title: "Alerts", detail: "The coordinator and the administrator see warnings. A warning does not name the patient." },
 ];
 
 type Person = { id: string; email: string; name: string; role: string; active: boolean };
@@ -100,7 +100,7 @@ export function OfficeDesk() {
           <p className="text-xs font-medium uppercase tracking-[0.16em] text-zinc-500">Office</p>
           <h1 className="mt-2 text-2xl font-semibold tracking-tight">The laboratory</h1>
           <p className="mt-2 text-sm leading-relaxed text-zinc-400">
-            People and their access live here. The numbers show whether the work is moving.
+            This desk runs the laboratory. An administrator adds the people and the name on the sign-in screen. A secretary registers, types, sends, and bills. A technician describes the specimen and prepares the slides. A pathologist reads and signs. A coordinator assigns the work.
           </p>
           <nav className="mt-6 flex flex-wrap gap-2 lg:flex-col" aria-label="Office sections">
             {nav.map((item) => (
