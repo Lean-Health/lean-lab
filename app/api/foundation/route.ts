@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { isRole, type Role } from "@/core/domain/foundation";
 import { openSession, SESSION_COOKIE } from "@/core/auth/session";
+import { storeFailure } from "@/lib/data-mode";
 import { applyFoundation, foundationView, type Actor } from "@/lib/foundation/apply";
 import { mutateLocal } from "@/lib/local-db/store";
 
@@ -17,8 +18,12 @@ export async function GET(request: Request) {
   if (!actor) return NextResponse.json({ error: "Sign in required." }, { status: 401 });
   const url = new URL(request.url);
   const view = url.searchParams.get("view") ?? "notifications";
-  const data = await mutateLocal((db) => foundationView(db, view, url.searchParams, actor));
-  return NextResponse.json({ data });
+  try {
+    const data = await mutateLocal((db) => foundationView(db, view, url.searchParams, actor));
+    return NextResponse.json({ data });
+  } catch (error) {
+    return NextResponse.json({ error: storeFailure(error) }, { status: 503 });
+  }
 }
 
 export async function POST(request: Request) {
@@ -26,7 +31,11 @@ export async function POST(request: Request) {
   if (!actor) return NextResponse.json({ error: "Sign in required." }, { status: 401 });
   const body = (await request.json()) as { action?: string };
   if (!body.action) return NextResponse.json({ error: "Missing action." }, { status: 400 });
-  const result = await mutateLocal((db) => applyFoundation(db, body as { action: string }, actor));
-  if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
-  return NextResponse.json(result.data);
+  try {
+    const result = await mutateLocal((db) => applyFoundation(db, body as { action: string }, actor));
+    if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
+    return NextResponse.json(result.data);
+  } catch (error) {
+    return NextResponse.json({ error: storeFailure(error) }, { status: 503 });
+  }
 }

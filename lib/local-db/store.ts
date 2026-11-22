@@ -1,7 +1,9 @@
 import { mkdir, readFile, writeFile } from "fs/promises";
 import path from "path";
+import { dataBackend } from "@/lib/data-mode";
 import { ensureFoundation } from "@/lib/foundation/apply";
 import { applyLocalOp, emptyLocalDatabase, type LocalDatabase, type LocalOp, type LocalResult } from "@/lib/local-db/engine";
+import { mutatePostgres, runPostgresOp } from "@/lib/local-db/postgres";
 
 const filePath = path.join(process.cwd(), "data", "local-db.json");
 
@@ -27,6 +29,7 @@ async function writeDatabase(db: LocalDatabase) {
 }
 
 export function mutateLocal<T>(fn: (db: LocalDatabase) => T): Promise<T> {
+  if (dataBackend() === "postgres") return mutatePostgres(fn);
   const job = queue.then(async () => {
     const db = await readDatabase();
     const result = fn(db);
@@ -41,6 +44,7 @@ export function mutateLocal<T>(fn: (db: LocalDatabase) => T): Promise<T> {
 }
 
 export function runLocalOp(op: LocalOp): Promise<LocalResult> {
+  if (dataBackend() === "postgres") return runPostgresOp(op);
   const job = queue.then(async () => {
     const db = await readDatabase();
     const result = applyLocalOp(db, op);

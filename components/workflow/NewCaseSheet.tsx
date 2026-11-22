@@ -21,6 +21,7 @@ import {
   SheetFooter,
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
+import { usesFoundationApi } from "@/lib/data-mode";
 import { supabase } from "@/lib/supabase";
 import { isAiEnabled } from "@/core/ai/provider";
 import { Inter } from "next/font/google";
@@ -80,7 +81,7 @@ function calculateAge(dob: string): number | null {
 }
 
 async function getNextCaseId(): Promise<string> {
-  if (process.env.NEXT_PUBLIC_DATA_STORE === "local") {
+  if (usesFoundationApi()) {
     const response = await fetch("/api/foundation", {
       method: "POST",
       headers: { "content-type": "application/json" },

@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { usesFoundationApi } from "@/lib/data-mode";
 import { supabase } from "@/lib/supabase";
 import { polishTextAction } from "@/app/actions/ai-polish";
 import { isAiEnabled } from "@/core/ai/provider";
@@ -514,7 +515,7 @@ export function DiagnosisClient({
 
   const handleConfirmSignature = async () => {
     setSignModalSubmitting(true);
-    if (process.env.NEXT_PUBLIC_DATA_STORE === "local") {
+    if (usesFoundationApi()) {
       const response = await fetch("/api/foundation", {
         method: "POST",
         headers: { "content-type": "application/json" },

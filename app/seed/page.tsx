@@ -175,7 +175,9 @@ export default function SeedPage() {
           Running it again resets those cases to their starting state. Other cases are not touched.
           {process.env.NEXT_PUBLIC_DATA_STORE === "local"
             ? " This copy writes to the local file database on this machine."
-            : ""}
+            : process.env.NEXT_PUBLIC_DATA_STORE === "document"
+              ? " This copy writes to the cloud case store."
+              : ""}
         </p>
 
         <div className="space-y-2 text-sm text-zinc-400">

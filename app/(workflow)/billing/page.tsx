@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { Receipt, FileText, FileDown } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { usesFoundationApi } from "@/lib/data-mode";
 import { supabase } from "@/lib/supabase";
 import { DueMark } from "@/components/workflow/DueMark";
 import type { BillingStatus } from "@/core/domain/case-lifecycle";
@@ -91,7 +92,7 @@ export default function BillingPage() {
 
   const handlePrepareInvoice = async () => {
     if (!selectedCase) return;
-    if (process.env.NEXT_PUBLIC_DATA_STORE === "local") {
+    if (usesFoundationApi()) {
       const response = await fetch("/api/foundation", {
         method: "POST",
         headers: { "content-type": "application/json" },

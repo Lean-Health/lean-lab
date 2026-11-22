@@ -14,7 +14,8 @@ export function sessionSecret(): string {
 }
 
 export function rejectsFallbackSecret(): boolean {
-  return process.env.REAL_DATA === "1" && sessionSecret() === FALLBACK_SECRET;
+  if (sessionSecret() !== FALLBACK_SECRET) return false;
+  return process.env.REAL_DATA === "1" || process.env.DATA_BACKEND === "postgres" || process.env.NEXT_PUBLIC_DATA_STORE === "document";
 }
 
 async function hmacHex(value: string): Promise<string> {
@@ -57,6 +58,15 @@ export async function openSession(token: string | undefined | null, now = Date.n
   }
 }
 
+function cookieFlags(): string {
+  const secure = process.env.VERCEL === "1" ? "; Secure" : "";
+  return `Path=/; HttpOnly; SameSite=Lax${secure}`;
+}
+
 export function sessionCookieHeader(token: string): string {
-  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${EIGHT_HOURS_MS / 1000}`;
+  return `${SESSION_COOKIE}=${token}; ${cookieFlags()}; Max-Age=${EIGHT_HOURS_MS / 1000}`;
+}
+
+export function clearedSessionCookie(): string {
+  return `${SESSION_COOKIE}=; ${cookieFlags()}; Max-Age=0`;
 }

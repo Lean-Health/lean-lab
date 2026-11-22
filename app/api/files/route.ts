@@ -3,6 +3,8 @@ import path from "path";
 import { NextResponse } from "next/server";
 import { fileSignatureOk } from "@/core/auth/file-link";
 import { openSession, SESSION_COOKIE } from "@/core/auth/session";
+import { dataBackend, storeFailure } from "@/lib/data-mode";
+import { readCloudFile } from "@/lib/local-db/postgres";
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
@@ -17,6 +19,17 @@ export async function GET(request: Request) {
     const match = cookie.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${SESSION_COOKIE}=`));
     const session = await openSession(match ? decodeURIComponent(match.slice(SESSION_COOKIE.length + 1)) : null);
     if (!session) return NextResponse.json({ error: "Sign in required." }, { status: 401 });
+  }
+  if (dataBackend() === "postgres") {
+    try {
+      const stored = await readCloudFile(safe);
+      if (!stored) return NextResponse.json({ error: "File not found." }, { status: 404 });
+      return new NextResponse(Buffer.from(stored.bytes), {
+        headers: { "content-type": stored.contentType || contentType(safe), "cache-control": "private, max-age=60" },
+      });
+    } catch (error) {
+      return NextResponse.json({ error: storeFailure(error) }, { status: 503 });
+    }
   }
   const roots = [
     path.join(process.cwd(), "data", "private-uploads"),

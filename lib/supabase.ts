@@ -1,7 +1,8 @@
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import { usesFoundationApi } from "@/lib/data-mode";
 import { createLocalSupabase } from "@/lib/local-db/client";
 
-const useLocalDatabase = process.env.NEXT_PUBLIC_DATA_STORE === "local";
+const useLocalDatabase = usesFoundationApi();
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
 

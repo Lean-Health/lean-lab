@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useMemo, useCallback } from "react";
 import { useSearchParams } from "next/navigation";
+import { usesFoundationApi } from "@/lib/data-mode";
 import { supabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -237,7 +238,7 @@ export function CoordinatorContent() {
   const handleAutoDistribute = useCallback(async () => {
     if (unassignedCases.length === 0) return;
     setDistributing(true);
-    if (process.env.NEXT_PUBLIC_DATA_STORE === "local") {
+    if (usesFoundationApi()) {
       const reasons: string[] = [];
       for (const item of unassignedCases) {
         const response = await fetch("/api/foundation", {
