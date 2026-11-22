@@ -29,7 +29,7 @@ import {
 } from "@/core/domain/foundation";
 import { buildInvoiceLines, type BillableSpecimen, type PriceBook } from "@/lib/billing";
 import type { LocalDatabase, Row } from "@/lib/local-db/engine";
-import { decodeBase32, totp, totpMatches } from "@/core/auth/totp";
+import { decodeBase32, encodeBase32, totp, totpMatches } from "@/core/auth/totp";
 
 export const DEMO_PASSWORD_HASH =
   "0de94a79a411071af910d765fd3ad6aac2014c369266600ffe9b10744e3deb11";
@@ -130,9 +130,12 @@ export function ensureFoundation(db: LocalDatabase, now = new Date()): void {
       fixation_min_hours: 6,
       fixation_max_hours: 72,
       due_warning_hours: 20,
+      lab_name: "Lean Lab",
+      logo: "",
       created_at: now.toISOString(),
     });
   }
+  if (db.lab_rules[0] && !db.lab_rules[0].lab_name) db.lab_rules[0].lab_name = "Lean Lab";
   for (const row of db.cases) {
     if (!row.priority) row.priority = row.is_urgent ? "urgent" : "routine";
     if (!row.due_at) {
@@ -215,6 +218,26 @@ function notify(db: LocalDatabase, kind: "urgent_ready" | "results_back" | "due_
 function requireCan(actor: Actor, capability: Parameters<typeof can>[1]): string | null {
   if (!can(actor.role, capability)) return "This role cannot do that.";
   return null;
+}
+
+function hashPassword(password: string): string {
+  return scryptSync(password, "lean-lab-local", 32).toString("hex");
+}
+
+export function labProfile(db: LocalDatabase): { name: string; logo: string } {
+  ensureFoundation(db);
+  const row = db.lab_rules[0];
+  const logo = typeof row?.logo === "string" ? row.logo : "";
+  return {
+    name: String(row?.lab_name || "Lean Lab"),
+    logo: /^data:image\/(png|jpeg|webp);base64,/.test(logo) && logo.length <= 280_000 ? logo : "",
+  };
+}
+
+const ROLES_WITH_AUTHENTICATOR: Role[] = ["pathologist", "resident", "admin"];
+
+function activeAdmins(db: LocalDatabase): Row[] {
+  return db.staff.filter((row) => row.role === "admin" && row.is_active !== false);
 }
 
 function caseRow(db: LocalDatabase, caseId: string): Row | undefined {
@@ -753,6 +776,69 @@ export function applyFoundation(db: LocalDatabase, body: FoundationRequest, acto
     return { ok: true, data: { saved: true, id: db.attachments.at(-1)?.id ?? null, url: signedFileUrl(path) } };
   }
 
+  if (action === "saveLab") {
+    const denied = requireCan(actor, "settings");
+    if (denied) return { ok: false, error: denied };
+    const name = String(body.name ?? "").trim();
+    if (name.length < 2 || name.length > 80) return { ok: false, error: "The laboratory name needs 2 to 80 characters." };
+    const logo = String(body.logo ?? "");
+    if (logo && (!/^data:image\/(png|jpeg|webp);base64,/.test(logo) || logo.length > 280_000)) {
+      return { ok: false, error: "Use a PNG, JPEG, or WebP logo under 200 KB." };
+    }
+    const row = db.lab_rules[0];
+    if (!row) return { ok: false, error: "Laboratory settings are missing." };
+    row.lab_name = name;
+    row.logo = logo;
+    return { ok: true, data: { name, logo } };
+  }
+
+  if (action === "saveStaff") {
+    const denied = requireCan(actor, "settings");
+    if (denied) return { ok: false, error: denied };
+    const email = String(body.email ?? "").trim().toLowerCase();
+    const displayName = String(body.name ?? "").trim();
+    const role = String(body.role ?? "");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: "Enter a valid email." };
+    if (displayName.length < 2 || displayName.length > 80) return { ok: false, error: "Enter the person's name." };
+    if (!isRole(role)) return { ok: false, error: "Choose a role." };
+    const existing = db.staff.find((row) => String(row.email).toLowerCase() === email);
+    const active = body.active !== false;
+    const losingLastAdmin =
+      existing &&
+      existing.role === "admin" &&
+      existing.is_active !== false &&
+      (role !== "admin" || !active) &&
+      activeAdmins(db).length <= 1;
+    if (losingLastAdmin) return { ok: false, error: "The laboratory needs one active administrator." };
+    const password = String(body.password ?? "");
+    if (!existing && password.length < 8) return { ok: false, error: "Choose a password of at least 8 characters." };
+    if (password && password.length < 8) return { ok: false, error: "Choose a password of at least 8 characters." };
+    const needsAuthenticator = ROLES_WITH_AUTHENTICATOR.includes(role);
+    if (!existing) {
+      db.staff.push({
+        id: email,
+        email,
+        display_name: displayName,
+        role,
+        specialties: "",
+        password_hash: hashPassword(password),
+        totp_secret: needsAuthenticator ? encodeBase32(randomBytes(10)) : null,
+        absent_until: null,
+        max_load: 10,
+        is_active: true,
+        created_at: now.toISOString(),
+      });
+    } else {
+      existing.display_name = displayName;
+      existing.role = role;
+      existing.is_active = active;
+      if (password) existing.password_hash = hashPassword(password);
+      if (needsAuthenticator && !existing.totp_secret) existing.totp_secret = encodeBase32(randomBytes(10));
+      if (!needsAuthenticator) existing.totp_secret = null;
+    }
+    return { ok: true, data: { email, name: displayName, role, active: existing ? active : true } };
+  }
+
   if (action === "label") {
     if (!can(actor.role, "labelIdentity") && !can(actor.role, "readIdentity")) {
       return { ok: false, error: "This role cannot print labels." };
@@ -838,6 +924,19 @@ export function foundationView(db: LocalDatabase, view: string, query: URLSearch
     return db.nonconformities;
   }
   if (view === "prices") return db.price_items;
+  if (view === "profile") return labProfile(db);
+  if (view === "people") {
+    if (!can(actor.role, "settings")) return [];
+    return db.staff
+      .filter((row) => isRole(String(row.role)))
+      .map((row) => ({
+        id: String(row.id),
+        email: String(row.email ?? ""),
+        name: String(row.display_name ?? ""),
+        role: String(row.role),
+        active: row.is_active !== false,
+      }));
+  }
   if (view === "blocks") {
     const organ = query.get("organ");
     return db.text_blocks.filter((row) => {

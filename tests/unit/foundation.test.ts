@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { totp } from "@/core/auth/totp";
+import { decodeBase32, encodeBase32, totp } from "@/core/auth/totp";
 import { fileSignatureOk, signedFileUrl } from "@/core/auth/file-link";
 import {
   aiHostAllowed,
@@ -8,11 +8,12 @@ import {
   insertTextBlock,
   notificationText,
   reconciliationGaps,
+  roleCanOpen,
   resultsSignal,
   scanMismatch,
   suggestAssignee,
 } from "@/core/domain/foundation";
-import { applyFoundation, ensureFoundation, foundationView, type Actor } from "@/lib/foundation/apply";
+import { applyFoundation, ensureFoundation, foundationView, labProfile, verifyPassword, type Actor } from "@/lib/foundation/apply";
 import { applyLocalOp, emptyLocalDatabase, type LocalOp } from "@/lib/local-db/engine";
 
 const now = new Date("2026-11-18T15:00:00.000Z");
@@ -295,5 +296,79 @@ describe("phase 2 foundations", () => {
     const photos = foundationView(db, "photos", new URLSearchParams({ caseId: "2026-0099" }), tech, now) as { url: string }[];
     expect(photos).toHaveLength(1);
     expect(photos[0]?.url).toContain("2026-0099");
+  });
+
+  it("lets an administrator add a person and name the laboratory", () => {
+    const db = emptyLocalDatabase();
+    ensureFoundation(db, now);
+    const admin: Actor = { id: "admin.lab@lab.local", role: "admin", name: "Lab Admin" };
+    const denied = applyFoundation(db, {
+      action: "saveStaff",
+      email: "new.person@lab.local",
+      name: "Inès Martin",
+      role: "secretary",
+      password: "long-password",
+    }, secretary, now);
+    expect(denied.ok).toBe(false);
+    const added = applyFoundation(db, {
+      action: "saveStaff",
+      email: "new.person@lab.local",
+      name: "Inès Martin",
+      role: "secretary",
+      password: "long-password",
+    }, admin, now);
+    expect(added.ok).toBe(true);
+    const created = db.staff.find((row) => row.email === "new.person@lab.local");
+    expect(created?.role).toBe("secretary");
+    expect(created?.totp_secret).toBeNull();
+    expect(verifyPassword("long-password", String(created?.password_hash))).toBe(true);
+    const people = foundationView(db, "people", new URLSearchParams(), secretary, now);
+    expect(people).toEqual([]);
+    const visible = foundationView(db, "people", new URLSearchParams(), admin, now) as { email: string }[];
+    expect(visible.map((row) => row.email)).toContain("new.person@lab.local");
+    expect(visible.some((row) => "password_hash" in row || "totp_secret" in row)).toBe(false);
+
+    const named = applyFoundation(db, { action: "saveLab", name: "Hôpital Saint-Exupéry", logo: "" }, admin, now);
+    expect(named.ok).toBe(true);
+    expect(labProfile(db)).toEqual({ name: "Hôpital Saint-Exupéry", logo: "" });
+    const refusedName = applyFoundation(db, { action: "saveLab", name: "X", logo: "" }, secretary, now);
+    expect(refusedName.ok).toBe(false);
+    const tiny = "data:image/png;base64," + "A".repeat(20);
+    expect(applyFoundation(db, { action: "saveLab", name: "Hôpital Saint-Exupéry", logo: tiny }, admin, now).ok).toBe(true);
+    expect(labProfile(db).logo).toBe(tiny);
+    const svg = "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=";
+    expect(applyFoundation(db, { action: "saveLab", name: "Hôpital Saint-Exupéry", logo: svg }, admin, now).ok).toBe(false);
+    const huge = "data:image/png;base64," + "A".repeat(280_001);
+    expect(applyFoundation(db, { action: "saveLab", name: "Hôpital Saint-Exupéry", logo: huge }, admin, now).ok).toBe(false);
+
+    expect(applyFoundation(db, {
+      action: "saveStaff",
+      email: "admin.lab@lab.local",
+      name: "Lab Admin",
+      role: "secretary",
+    }, admin, now).ok).toBe(false);
+    expect(applyFoundation(db, {
+      action: "saveStaff",
+      email: "admin.lab@lab.local",
+      name: "Lab Admin",
+      role: "admin",
+      active: false,
+    }, admin, now).ok).toBe(false);
+    expect(db.staff.find((row) => row.email === "admin.lab@lab.local")?.role).toBe("admin");
+  });
+
+  it("round-trips a base32 authenticator secret", () => {
+    const bytes = Buffer.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(decodeBase32(encodeBase32(bytes)).equals(bytes)).toBe(true);
+  });
+
+  it("closes a screen the role cannot open and leaves the others open", () => {
+    expect(roleCanOpen("secretary", "/diagnosis")).toBe(false);
+    expect(roleCanOpen("secretary", "/acceptance")).toBe(true);
+    expect(roleCanOpen("secretary", "/billing")).toBe(true);
+    expect(roleCanOpen("secretary", "/office")).toBe(true);
+    expect(roleCanOpen("technician", "/micro/DEMO-2026-0004")).toBe(true);
+    expect(roleCanOpen("technician", "/billing")).toBe(false);
+    expect(roleCanOpen("admin", "/seed")).toBe(true);
   });
 });

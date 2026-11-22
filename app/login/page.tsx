@@ -1,29 +1,47 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense } from "react";
 
 const ACCOUNTS = [
-  ["ada.klein@lab.local", "Pathologist, authenticator"],
-  ["lea.novak@lab.local", "Resident, authenticator"],
+  ["ada.klein@lab.local", "Pathologist"],
+  ["lea.novak@lab.local", "Resident"],
   ["tech.lab@lab.local", "Technician"],
   ["nora.secretary@lab.local", "Secretary"],
   ["sam.coord@lab.local", "Coordinator"],
-  ["admin.lab@lab.local", "Admin, authenticator"],
+  ["admin.lab@lab.local", "Administrator"],
 ];
 
 function LoginForm() {
   const router = useRouter();
   const params = useSearchParams();
-  const [email, setEmail] = useState("ada.klein@lab.local");
-  const [password, setPassword] = useState("Lean-lab-demo");
+  const [labName, setLabName] = useState("Lean Lab");
+  const [logo, setLogo] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
+  const [needsCode, setNeedsCode] = useState(false);
   const [demoCode, setDemoCode] = useState<string | null>(null);
+  const [showDemo, setShowDemo] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function submit(event: React.FormEvent) {
+  useEffect(() => {
+    let ignore = false;
+    fetch("/api/lab")
+      .then((response) => response.json())
+      .then((body) => {
+        if (ignore) return;
+        if (typeof body.name === "string" && body.name) setLabName(body.name);
+        if (typeof body.logo === "string") setLogo(body.logo);
+      })
+      .catch(() => undefined);
+    return () => {
+      ignore = true;
+    };
+  }, []);
+
+  async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
     setError(null);
@@ -35,8 +53,9 @@ function LoginForm() {
     const body = await response.json();
     setBusy(false);
     if (body.needsTotp) {
+      setNeedsCode(true);
       setDemoCode(body.demoCode ?? null);
-      setError("Enter the 6-digit code.");
+      setError("Enter the 6-digit code from the authenticator.");
       return;
     }
     if (!response.ok) {
@@ -48,68 +67,99 @@ function LoginForm() {
   }
 
   return (
-    <main className="flex min-h-full items-center justify-center bg-zinc-950 px-4 text-zinc-100">
-      <form onSubmit={submit} className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900 p-8">
-        <p className="text-xs uppercase tracking-wider text-zinc-500">Synthetic laboratory</p>
-        <h1 className="mt-2 text-2xl font-semibold">Sign in</h1>
-        <p className="mt-2 text-sm text-zinc-400">
-          These accounts are for the local demonstration. They are not for patient data.
-          Password for every account: Lean-lab-demo.
-        </p>
-        <label className="mt-6 block text-sm text-zinc-300">
-          Email
-          <input
-            className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            autoComplete="username"
-          />
-        </label>
-        <label className="mt-3 block text-sm text-zinc-300">
-          Password
-          <input
-            type="password"
-            className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            autoComplete="current-password"
-          />
-        </label>
-        <label className="mt-3 block text-sm text-zinc-300">
-          Authenticator code
-          <input
-            inputMode="numeric"
-            className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2"
-            value={code}
-            onChange={(event) => setCode(event.target.value)}
-            placeholder="Only for pathologists and admin"
-          />
-        </label>
-        {demoCode && (
-          <p className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
-            Synthetic authenticator: {demoCode}. A real lab would show this only on the phone.
-          </p>
-        )}
-        {error && <p className="mt-3 text-sm text-red-300">{error}</p>}
+    <main className="flex h-full items-center justify-center overflow-y-auto bg-[#101513] px-6 py-12 text-zinc-100">
+      <div className="w-full max-w-[420px]">
+        <div className="mb-8 flex flex-col items-center text-center">
+          {logo ? (
+            // The laboratory uploads this mark itself. It is not a remote image.
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={logo} alt="" className="h-16 w-16 rounded-2xl object-cover" />
+          ) : (
+            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white text-lg font-semibold tracking-tight text-[#101513]">
+              {labName.slice(0, 2).toUpperCase()}
+            </div>
+          )}
+          <h1 className="mt-5 text-2xl font-semibold tracking-tight">{labName}</h1>
+          <p className="mt-1 text-sm text-zinc-400">Sign in to the laboratory</p>
+        </div>
+        <form onSubmit={submit} className="rounded-3xl border border-white/10 bg-white/[0.04] p-6 shadow-2xl shadow-black/30">
+          <label className="block text-sm text-zinc-300">
+            Email
+            <input
+              className="mt-1.5 w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2.5 text-zinc-50 outline-none focus:border-white/30"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              autoComplete="username"
+              required
+            />
+          </label>
+          <label className="mt-4 block text-sm text-zinc-300">
+            Password
+            <input
+              type="password"
+              className="mt-1.5 w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2.5 text-zinc-50 outline-none focus:border-white/30"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              autoComplete="current-password"
+              required
+            />
+          </label>
+          {needsCode && (
+            <label className="mt-4 block text-sm text-zinc-300">
+              Authenticator code
+              <input
+                inputMode="numeric"
+                className="mt-1.5 w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2.5 tracking-[0.3em] text-zinc-50 outline-none focus:border-white/30"
+                value={code}
+                onChange={(event) => setCode(event.target.value)}
+                autoComplete="one-time-code"
+              />
+            </label>
+          )}
+          {demoCode && (
+            <p className="mt-3 text-sm text-zinc-300">
+              Demonstration code: {demoCode}. A real laboratory shows this only on the phone.
+            </p>
+          )}
+          {error && <p className="mt-3 text-sm text-red-300">{error}</p>}
+          <button
+            type="submit"
+            disabled={busy}
+            className="mt-6 w-full rounded-xl bg-white py-3 text-sm font-semibold text-[#101513] hover:bg-zinc-200 disabled:opacity-60"
+          >
+            {busy ? "Checking…" : "Sign in"}
+          </button>
+        </form>
         <button
-          type="submit"
-          disabled={busy}
-          className="mt-6 w-full rounded-full bg-blue-600 py-3 font-medium text-white hover:bg-blue-500 disabled:opacity-60"
+          type="button"
+          className="mt-6 w-full text-center text-xs text-zinc-500 hover:text-zinc-300"
+          onClick={() => setShowDemo((open) => !open)}
         >
-          {busy ? "Checking…" : "Continue"}
+          {showDemo ? "Hide demonstration accounts" : "Demonstration accounts"}
         </button>
-        <ul className="mt-6 space-y-1 text-xs text-zinc-500">
-          {ACCOUNTS.map(([mail, role]) => (
-            <li key={mail}>
-              <button type="button" className="hover:text-zinc-200" onClick={() => setEmail(mail)}>
-                {mail}
-              </button>
-              {" — "}
-              {role}
-            </li>
-          ))}
-        </ul>
-      </form>
+        {showDemo && (
+          <div className="mt-3 rounded-2xl border border-white/10 p-4 text-xs text-zinc-400">
+            <p>Synthetic accounts only. They are not for patient records. Every demonstration password is Lean-lab-demo.</p>
+            <ul className="mt-3 space-y-1">
+              {ACCOUNTS.map(([mail, role]) => (
+                <li key={mail}>
+                  <button
+                    type="button"
+                    className="text-zinc-200 hover:underline"
+                    onClick={() => {
+                      setEmail(mail);
+                      setPassword("Lean-lab-demo");
+                    }}
+                  >
+                    {role}
+                  </button>
+                  <span className="text-zinc-500"> · {mail}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
     </main>
   );
 }
