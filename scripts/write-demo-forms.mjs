@@ -108,7 +108,7 @@ workflow.text("Pathology request", 48, 64);
 workflow.setFont("times", "normal");
 workflow.setFontSize(12);
 const workflowLines = [
-  "Patient name: Helene Marchand",
+  "Patient name: Claire Fontaine",
   "Date of birth: 12/05/1974",
   "Prescriber: Dr. Paul Bernard",
   "Specimen type: Breast core biopsy",

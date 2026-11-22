@@ -252,6 +252,17 @@ describe("phase 2 foundations", () => {
     expect(view).toMatchObject({ status: "typed", text: "Adenoma." });
   });
 
+  it("marks an extra stain ready when the laboratory finishes the slides", () => {
+    const db = emptyLocalDatabase();
+    ensureFoundation(db, now);
+    db.cases.push({ id: "2026-0012", status: "processing", created_at: now.toISOString() });
+    db.orders.push({ id: "ord-pas", case_id: "2026-0012", marker: "PAS", section: "histology", status: "requested", requested_at: now.toISOString() });
+    const done = applyFoundation(db, { action: "completeOpenOrders", caseId: "2026-0012" }, tech, now);
+    expect(done.ok).toBe(true);
+    expect(db.orders[0]?.status).toBe("done");
+    expect(foundationView(db, "signal", new URLSearchParams({ caseId: "2026-0012" }), pathologist, now)).toMatchObject({ ready: true, label: "All results back" });
+  });
+
   it("inserts a text block once", () => {
     expect(insertTextBlock("", "Tubular adenoma.")).toBe("Tubular adenoma.");
     expect(insertTextBlock("Already written.", "Tubular adenoma.")).toBe("Already written.\n\nTubular adenoma.");
