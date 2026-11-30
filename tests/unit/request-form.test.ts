@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { pdfPlainText } from "@/lib/pdf-text";
-import { readRequestFields } from "@/lib/request-form";
+import { readRequestFields, requestHasFields } from "@/lib/request-form";
 
 describe("request form text", () => {
   it("reads an English referral", () => {
@@ -34,6 +34,42 @@ describe("request form text", () => {
     expect(read.doctorName).toBe("Dr. Marc Weber");
     expect(read.specimenType).toBe("Polype colique");
     expect(read.clinicalNotes).toBe("Polype sessile à 25 cm.");
+  });
+
+  it("ignores leftover page text when no field was found", () => {
+    const empty = {
+      patientName: null,
+      dob: null,
+      doctorName: null,
+      specimenType: null,
+      clinicalNotes: null,
+      rawText: "-- 1 of 1 --",
+    };
+    expect(requestHasFields(empty)).toBe(false);
+  });
+
+  it("reads a German order whose values sit under the labels", () => {
+    const read = readRequestFields([
+      "Name, Vorname des Versicherten",
+      "geb. am",
+      "Vertragsarzt- Nr.: VK gültig bis Datum",
+      "WEBER, THOMAS",
+      "24.11.1957",
+      "HNO",
+      "Ärztlicher Direktor",
+      "Material / Lokalisation / Klinische Fragestellung / Anamnese:",
+      "Enlarged lymph node, 2,7 cm diameter",
+      "A. Left clavicular",
+      "B. Right clavicular",
+      "Version 1.0 · Testformular, fiktive Daten",
+    ].join("\n"));
+    expect(read.patientName).toBe("Thomas Weber");
+    expect(read.dob).toBe("1957-11-24");
+    expect(read.doctorName).toBeNull();
+    expect(read.specimenType).toBe("Enlarged lymph node, 2,7 cm diameter");
+    expect(read.clinicalNotes).toBe(
+      "Enlarged lymph node, 2,7 cm diameter\nA. Left clavicular\nB. Right clavicular"
+    );
   });
 
   it("reads the typed breast PDF", async () => {
