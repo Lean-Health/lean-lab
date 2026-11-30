@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { pdfPlainText } from "@/lib/pdf-text";
-import { readRequestFields, requestHasFields } from "@/lib/request-form";
+import { fieldsFromVision, readRequestFields, requestHasFields } from "@/lib/request-form";
 
 describe("request form text", () => {
   it("reads an English referral", () => {
@@ -46,6 +46,22 @@ describe("request form text", () => {
       rawText: "-- 1 of 1 --",
     };
     expect(requestHasFields(empty)).toBe(false);
+  });
+
+  it("turns a vision reading into the registration fields", () => {
+    expect(fieldsFromVision({
+      patient_name: "WEBER, THOMAS",
+      dob: "24.11.1957",
+      doctor_name: "Dr. Karin Vogel",
+      specimen_type: "Lymph node",
+      clinical_notes: "Left and right clavicular nodes.",
+    })).toEqual({
+      patientName: "Thomas Weber",
+      dob: "1957-11-24",
+      doctorName: "Dr. Karin Vogel",
+      specimenType: "Lymph node",
+      clinicalNotes: "Left and right clavicular nodes.",
+    });
   });
 
   it("reads a German order whose values sit under the labels", () => {
