@@ -3,7 +3,8 @@
 import OpenAI from "openai";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { geminiApiKey } from "@/core/ai/gemini-secret";
-import { assertAiHost, isAiEnabled } from "@/core/ai/provider";
+import { assertAiHost, getAiProvider, isAiEnabled, realDataMode } from "@/core/ai/provider";
+import { fieldsFromVision, type RequestFields } from "@/lib/request-form";
 import { aiDemoUnlocked } from "@/core/ai/demo-access";
 import { chooseScanRoute, GEMINI_SCAN_MODELS, isRetryableGeminiError } from "@/core/domain/demo-flow";
 import { readSyntheticRequest } from "@/lib/demo-forms";
@@ -71,7 +72,8 @@ async function scanWithGemini(
 ): Promise<string> {
   const apiKey = geminiApiKey();
   if (!apiKey) throw new Error("Gemini API key is not set");
-  assertAiHost("generativelanguage.googleapis.com");
+  if (realDataMode()) throw new Error("This AI destination is outside the allowed boundary.");
+  if (getAiProvider() !== "none") assertAiHost("generativelanguage.googleapis.com");
 
   const genAI = new GoogleGenerativeAI(apiKey);
   let lastError: unknown;
@@ -140,6 +142,15 @@ async function scanWithOpenAI(
     ],
   });
   return completion.choices[0]?.message?.content ?? "";
+}
+
+export async function fillRequestFromImage(
+  buffer: Buffer,
+  mimeType: string
+): Promise<RequestFields | null> {
+  if (!geminiApiKey() || realDataMode()) return null;
+  const text = await scanWithGemini(buffer.toString("base64"), mimeType);
+  return fieldsFromVision(parseScannedJson(text));
 }
 
 export async function scanMedicalRequest(

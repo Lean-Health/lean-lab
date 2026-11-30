@@ -134,6 +134,31 @@ export function readRequestFields(rawText: string): RequestFields {
   return found;
 }
 
+export function listedName(value: string | null | undefined): string | null {
+  const trimmed = value?.trim() ?? "";
+  if (!trimmed) return null;
+  const match = trimmed.match(/^([^,]+),\s+(.+)$/);
+  if (!match) return trimmed;
+  return `${titleWord(match[2])} ${titleWord(match[1])}`;
+}
+
+export function fieldsFromVision(input: {
+  patient_name?: string | null;
+  dob?: string | null;
+  doctor_name?: string | null;
+  clinical_notes?: string | null;
+  specimen_type?: string | null;
+}): RequestFields {
+  const dob = input.dob?.trim() || null;
+  return {
+    patientName: listedName(input.patient_name),
+    dob: dob ? dayFirst(dob) ?? dob : null,
+    doctorName: input.doctor_name?.trim() || null,
+    specimenType: input.specimen_type?.trim() || null,
+    clinicalNotes: input.clinical_notes?.trim() || null,
+  };
+}
+
 export function requestHasFields(fields: RequestFields): boolean {
   return Boolean(
     fields.patientName || fields.dob || fields.doctorName || fields.specimenType || fields.clinicalNotes

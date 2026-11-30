@@ -7,12 +7,27 @@ const require = createRequire(path.join(process.cwd(), "package.json"));
 async function installPdfWorker(): Promise<void> {
   const host = globalThis as { pdfjsWorker?: { WorkerMessageHandler?: unknown } };
   if (host.pdfjsWorker?.WorkerMessageHandler) return;
-  const { getPath } = require("pdf-parse/worker") as { getPath: () => string };
+  const { getData, getPath } = require("pdf-parse/worker") as {
+    getData: () => string;
+    getPath: () => string;
+  };
   const load = new Function("specifier", "return import(specifier)") as (
     specifier: string
   ) => Promise<{ WorkerMessageHandler?: unknown }>;
-  const worker = await load(pathToFileURL(getPath()).href);
-  if (worker.WorkerMessageHandler) host.pdfjsWorker = { WorkerMessageHandler: worker.WorkerMessageHandler };
+  const bundled = getData();
+  const fileUrl = pathToFileURL(getPath()).href;
+  let lastError: unknown;
+  for (const specifier of [bundled, fileUrl]) {
+    try {
+      const worker = await load(specifier);
+      if (!worker.WorkerMessageHandler) continue;
+      host.pdfjsWorker = { WorkerMessageHandler: worker.WorkerMessageHandler };
+      return;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  if (lastError) throw lastError;
 }
 
 function pdfLiteralText(buffer: Buffer): string {
