@@ -370,7 +370,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
         formData.append("file", file);
         const extracted = await extractDataFromPdf(formData);
         if (!requestHasFields(extracted)) {
-          setErrorToast("This PDF has no readable text. A photograph of a form cannot be read here.");
+          setErrorToast("This PDF is a photograph, so its text cannot be read. Type the fields, or choose a PDF whose text can be selected.");
           setTimeout(() => setErrorToast(null), 5000);
           return;
         }

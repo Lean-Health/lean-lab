@@ -1,3 +1,20 @@
+import { createRequire } from "node:module";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const require = createRequire(path.join(process.cwd(), "package.json"));
+
+async function installPdfWorker(): Promise<void> {
+  const host = globalThis as { pdfjsWorker?: { WorkerMessageHandler?: unknown } };
+  if (host.pdfjsWorker?.WorkerMessageHandler) return;
+  const { getPath } = require("pdf-parse/worker") as { getPath: () => string };
+  const load = new Function("specifier", "return import(specifier)") as (
+    specifier: string
+  ) => Promise<{ WorkerMessageHandler?: unknown }>;
+  const worker = await load(pathToFileURL(getPath()).href);
+  if (worker.WorkerMessageHandler) host.pdfjsWorker = { WorkerMessageHandler: worker.WorkerMessageHandler };
+}
+
 function pdfLiteralText(buffer: Buffer): string {
   const raw = buffer.toString("latin1");
   const lines: string[] = [];
@@ -43,6 +60,7 @@ export async function pdfPlainText(buffer: Buffer): Promise<string> {
   const literals = pdfLiteralText(buffer);
   try {
     installPdfDom();
+    await installPdfWorker();
     const loaded = await import("pdf-parse");
     const Parser = "PDFParse" in loaded ? loaded.PDFParse : null;
     if (!Parser) return literals;

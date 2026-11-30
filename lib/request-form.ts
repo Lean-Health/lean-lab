@@ -42,7 +42,7 @@ function afterLabel(line: string, label: string): string | null {
   const head = fold(label);
   if (!foldedLine.startsWith(head)) return null;
   const boundary = foldedLine.slice(head.length, head.length + 1);
-  if (head.length <= 3 && boundary && !/[\s:.\-–—]/.test(boundary)) return null;
+  if (boundary && !/[\s:.\-–—/]/.test(boundary)) return null;
   let foldedCount = 0;
   let index = 0;
   while (index < line.length && foldedCount < head.length) {
@@ -50,7 +50,57 @@ function afterLabel(line: string, label: string): string | null {
     index += 1;
   }
   const rest = line.slice(index).replace(/^[\s:.\-–—]+/, "").trim();
-  return rest || null;
+  if (!rest || isHeadingRemainder(rest)) return null;
+  return rest;
+}
+
+function isHeadingRemainder(rest: string): boolean {
+  const folded = fold(rest);
+  return /lokalisation|fragestellung|anamnese|klinische/.test(folded);
+}
+
+function titleWord(value: string): string {
+  return value
+    .split(/\s+/)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join(" ");
+}
+
+function personLine(line: string): string | null {
+  const match = line.match(/^([A-ZÀ-Ý'’-]+),\s+([A-ZÀ-Ý'’-]+(?:\s+[A-ZÀ-Ý'’-]+)*)$/);
+  if (!match) return null;
+  return `${titleWord(match[2])} ${titleWord(match[1])}`;
+}
+
+function dateLine(line: string): string | null {
+  if (!/^\d{1,2}[./-]\d{1,2}[./-]\d{2,4}$/.test(line)) return null;
+  return dayFirst(line);
+}
+
+function isFooter(line: string): boolean {
+  const folded = fold(line);
+  return (
+    folded.startsWith("version ") ||
+    folded.startsWith("-- ") ||
+    folded.includes("www.") ||
+    folded.includes("@") ||
+    folded.includes("telefon") ||
+    folded.includes("telefax") ||
+    folded.includes("testformular")
+  );
+}
+
+function clinicalBlock(lines: string[]): string | null {
+  const start = lines.findIndex((line) =>
+    /klinische fragestellung|anamnese|quesito clinico|renseignements cliniques|clinical notes|clinical information/.test(fold(line))
+  );
+  if (start < 0) return null;
+  const body: string[] = [];
+  for (const line of lines.slice(start + 1)) {
+    if (isFooter(line)) break;
+    body.push(line);
+  }
+  return body.length > 0 ? body.join("\n") : null;
 }
 
 export function readRequestFields(rawText: string): RequestFields {
@@ -71,9 +121,21 @@ export function readRequestFields(rawText: string): RequestFields {
       }
     }
   }
+  if (!found.patientName) {
+    found.patientName = lines.map(personLine).find((value): value is string => Boolean(value)) ?? null;
+  }
+  if (!found.dob) {
+    found.dob = lines.map(dateLine).find((value): value is string => Boolean(value)) ?? null;
+  }
+  if (!found.clinicalNotes) found.clinicalNotes = clinicalBlock(lines);
+  if (!found.specimenType && found.clinicalNotes) {
+    found.specimenType = found.clinicalNotes.split("\n")[0] ?? null;
+  }
   return found;
 }
 
 export function requestHasFields(fields: RequestFields): boolean {
-  return Object.values(fields).some((value) => Boolean(value));
+  return Boolean(
+    fields.patientName || fields.dob || fields.doctorName || fields.specimenType || fields.clinicalNotes
+  );
 }
