@@ -30,6 +30,7 @@ import {
 import { buildInvoiceLines, type BillableSpecimen, type PriceBook } from "@/lib/billing";
 import type { LocalDatabase, Row } from "@/lib/local-db/engine";
 import { decodeBase32, encodeBase32, totp, totpMatches } from "@/core/auth/totp";
+import { defaultJargon } from "@/lib/jargon";
 
 export const DEMO_PASSWORD_HASH =
   "0de94a79a411071af910d765fd3ad6aac2014c369266600ffe9b10744e3deb11";
@@ -132,10 +133,18 @@ export function ensureFoundation(db: LocalDatabase, now = new Date()): void {
       due_warning_hours: 20,
       lab_name: "Lean Lab",
       logo: "",
+      speech_lang: "en",
+      jargon: defaultJargon("en"),
       created_at: now.toISOString(),
     });
   }
   if (db.lab_rules[0] && !db.lab_rules[0].lab_name) db.lab_rules[0].lab_name = "Lean Lab";
+  if (db.lab_rules[0] && db.lab_rules[0].speech_lang !== "fr" && db.lab_rules[0].speech_lang !== "en") {
+    db.lab_rules[0].speech_lang = "en";
+  }
+  if (db.lab_rules[0] && typeof db.lab_rules[0].jargon !== "string") {
+    db.lab_rules[0].jargon = defaultJargon(String(db.lab_rules[0].speech_lang ?? "en"));
+  }
   for (const row of db.cases) {
     if (!row.priority) row.priority = row.is_urgent ? "urgent" : "routine";
     if (!row.due_at) {
@@ -224,13 +233,16 @@ function hashPassword(password: string): string {
   return scryptSync(password, "lean-lab-local", 32).toString("hex");
 }
 
-export function labProfile(db: LocalDatabase): { name: string; logo: string } {
+export function labProfile(db: LocalDatabase): { name: string; logo: string; speechLang: "fr" | "en"; jargon: string } {
   ensureFoundation(db);
   const row = db.lab_rules[0];
   const logo = typeof row?.logo === "string" ? row.logo : "";
+  const speechLang = row?.speech_lang === "fr" ? "fr" : "en";
   return {
     name: String(row?.lab_name || "Lean Lab"),
     logo: /^data:image\/(png|jpeg|webp);base64,/.test(logo) && logo.length <= 280_000 ? logo : "",
+    speechLang,
+    jargon: typeof row?.jargon === "string" ? row.jargon.slice(0, 4_000) : defaultJargon(speechLang),
   };
 }
 
@@ -779,11 +791,19 @@ export function applyFoundation(db: LocalDatabase, body: FoundationRequest, acto
   if (action === "attachPhoto") {
     const denied = requireCan(actor, "gross");
     if (denied) return { ok: false, error: denied };
+    let specimenId: string | null = null;
+    if (body.specimenId) {
+      const specimen = db.specimens.find((row) => row.id === body.specimenId && row.case_id === body.caseId);
+      if (!specimen) return { ok: false, error: "Choose a specimen on this case." };
+      specimenId = String(specimen.id);
+    }
     db.attachments.push({
       id: randomBytes(8).toString("hex"),
       case_id: body.caseId,
       kind: "gross_photo",
       path: body.path,
+      specimen_id: specimenId,
+      caption: "",
       actor_id: actor.id,
       created_at: now.toISOString(),
     });
@@ -804,6 +824,15 @@ export function applyFoundation(db: LocalDatabase, body: FoundationRequest, acto
     return { ok: true, data: { removed: true, path: String(removed?.path ?? "") } };
   }
 
+  if (action === "captionPhoto") {
+    const denied = requireCan(actor, "gross");
+    if (denied) return { ok: false, error: denied };
+    const row = db.attachments.find((item) => item.id === body.id && item.case_id === body.caseId && item.kind === "gross_photo");
+    if (!row) return { ok: false, error: "This photograph is no longer on the case." };
+    row.caption = String(body.caption ?? "").replace(/\s+/g, " ").trim().slice(0, 280);
+    return { ok: true, data: { caption: row.caption } };
+  }
+
   if (action === "saveLab") {
     const denied = requireCan(actor, "settings");
     if (denied) return { ok: false, error: denied };
@@ -815,9 +844,17 @@ export function applyFoundation(db: LocalDatabase, body: FoundationRequest, acto
     }
     const row = db.lab_rules[0];
     if (!row) return { ok: false, error: "Laboratory settings are missing." };
+    const speechLang = body.speechLang === "fr" || body.speechLang === "en"
+      ? body.speechLang
+      : row.speech_lang === "fr" ? "fr" : "en";
+    const jargon = typeof body.jargon === "string"
+      ? body.jargon.replace(/\r/g, "").slice(0, 4_000)
+      : String(row.jargon ?? defaultJargon(speechLang));
     row.lab_name = name;
     row.logo = logo;
-    return { ok: true, data: { name, logo } };
+    row.speech_lang = speechLang;
+    row.jargon = jargon;
+    return { ok: true, data: { name, logo, speechLang, jargon } };
   }
 
   if (action === "saveStaff") {
@@ -1058,7 +1095,13 @@ export function foundationView(db: LocalDatabase, view: string, query: URLSearch
   if (view === "photos") {
     return db.attachments
       .filter((row) => row.case_id === query.get("caseId") && row.kind === "gross_photo")
-      .map((row) => ({ id: row.id, path: row.path, url: signedFileUrl(String(row.path ?? "")) }));
+      .map((row) => ({
+      id: row.id,
+      path: row.path,
+      specimenId: row.specimen_id ?? null,
+      caption: typeof row.caption === "string" ? row.caption : "",
+      url: signedFileUrl(String(row.path ?? "")),
+    }));
   }
   return [];
 }

@@ -3,6 +3,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DICTATION_LANG, listenForDictation, speechRecognitionAllowed } from "@/lib/dictation";
 
+async function speechLanguage(): Promise<string> {
+  try {
+    const response = await fetch("/api/lab");
+    const body = await response.json();
+    if (body?.speechLang === "fr") return "fr-FR";
+  } catch {
+    // The laboratory did not answer. Keep the usual language.
+  }
+  return DICTATION_LANG === "fr-FR" ? "fr-FR" : "en-US";
+}
+
 export function useFieldDictation(onSent: (text: string) => void) {
   const [listeningField, setListeningField] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -38,7 +49,7 @@ export function useFieldDictation(onSent: (text: string) => void) {
     }
     textRef.current = base;
     const session = listenForDictation({
-      lang: DICTATION_LANG,
+      lang: await speechLanguage(),
       base,
       onText: (value) => {
         textRef.current = value;

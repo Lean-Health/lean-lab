@@ -26,6 +26,8 @@ import { isAiEnabled } from "@/core/ai/provider";
 import { organOf } from "@/core/domain/foundation";
 import { TextBlockPicker } from "@/components/workflow/TextBlockPicker";
 import { GrossCamera } from "@/components/workflow/GrossCamera";
+import { JargonHints } from "@/components/workflow/JargonHints";
+import { replaceHeard } from "@/lib/jargon";
 import { CaseLabels } from "@/components/workflow/CaseLabels";
 import { useFieldDictation } from "@/components/workflow/use-dictation";
 import { renderQrSvg } from "@/components/workflow/render-qr";
@@ -529,7 +531,7 @@ export function MacroWorkspaceClient({
         </Button>
       </header>
       <div className="shrink-0 border-b border-zinc-800 px-6 py-3">
-        <GrossCamera caseId={caseId} />
+        <GrossCamera caseId={caseId} specimens={specimens.map((specimen) => ({ id: specimen.id, label: specimen.label }))} />
       </div>
 
       {/* Three-Column Layout */}
@@ -687,6 +689,12 @@ export function MacroWorkspaceClient({
                 rows={12}
                 className="border-zinc-500 bg-zinc-900/70 text-white placeholder:text-zinc-400 focus:border-zinc-400"
               />
+              <div className="mt-2">
+                <JargonHints
+                  text={macroscopicDescription}
+                  onReplace={(heard, term) => setMacroscopicDescription((current) => replaceHeard(current, heard, term))}
+                />
+              </div>
             </section>
           </div>
         </main>

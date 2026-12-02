@@ -28,6 +28,8 @@ import { organOf } from "@/core/domain/foundation";
 import { buildReportDocument, type ReportDocument, type ReportSignature } from "@/core/domain/report-document";
 import { CaseHistory } from "@/components/workflow/CaseHistory";
 import { GrossCamera } from "@/components/workflow/GrossCamera";
+import { JargonHints } from "@/components/workflow/JargonHints";
+import { replaceHeard } from "@/lib/jargon";
 import { useFieldDictation } from "@/components/workflow/use-dictation";
 import { TextBlockPicker } from "@/components/workflow/TextBlockPicker";
 import { ensureAiAccess } from "@/components/workflow/AiGate";
@@ -833,7 +835,11 @@ export function DiagnosisClient({
         <CaseHistory caseId={caseData.id} />
       </div>
       <div className="shrink-0 border-b border-zinc-800 px-6 py-3">
-        <GrossCamera caseId={caseData.id} canCapture={false} />
+        <GrossCamera
+          caseId={caseData.id}
+          canCapture={false}
+          specimens={(caseData.specimens ?? []).map((specimen) => ({ id: specimen.id, label: specimen.label }))}
+        />
       </div>
 
       {/* Main Content - Split View */}
@@ -1114,6 +1120,7 @@ export function DiagnosisClient({
                   rows={3}
                   className="min-h-[80px] w-full resize-y border-0 bg-transparent p-0 text-base leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus-visible:ring-0 focus-visible:ring-offset-0"
                 />
+                <JargonHints text={macroText} onReplace={(heard, term) => setMacroText((current) => replaceHeard(current, heard, term))} />
               </section>
 
               {/* 3. IMMUNOHISTOCHEMISTRY (Collapsible) */}
@@ -1187,6 +1194,7 @@ export function DiagnosisClient({
                       rows={3}
                       className="min-h-[80px] w-full resize-y border-0 bg-transparent p-0 text-base leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus-visible:ring-0 focus-visible:ring-offset-0"
                     />
+                    <JargonHints text={immunoText} onReplace={(heard, term) => setImmunoText((current) => replaceHeard(current, heard, term))} />
                   </div>
                 )}
               </section>
@@ -1262,6 +1270,7 @@ export function DiagnosisClient({
                       rows={3}
                       className="min-h-[80px] w-full resize-y border-0 bg-transparent p-0 text-base leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus-visible:ring-0 focus-visible:ring-offset-0"
                     />
+                    <JargonHints text={molecularText} onReplace={(heard, term) => setMolecularText((current) => replaceHeard(current, heard, term))} />
                   </div>
                 )}
               </section>
@@ -1323,6 +1332,7 @@ export function DiagnosisClient({
                   rows={3}
                   className="min-h-[80px] w-full resize-y border-0 bg-transparent p-0 text-base leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus-visible:ring-0 focus-visible:ring-offset-0"
                 />
+                <JargonHints text={diagnosisText} onReplace={(heard, term) => setDiagnosisText((current) => replaceHeard(current, heard, term))} />
               </section>
 
               {/* 6. PATIENT HISTORY */}
