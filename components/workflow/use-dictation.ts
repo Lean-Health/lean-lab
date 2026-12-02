@@ -3,14 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DICTATION_LANG, listenForDictation, speechRecognitionAllowed } from "@/lib/dictation";
 
-async function speechLanguage(): Promise<string> {
-  try {
-    const response = await fetch("/api/lab");
-    const body = await response.json();
-    if (body?.speechLang === "fr") return "fr-FR";
-  } catch {
-    // The laboratory did not answer. Keep the usual language.
-  }
+function usualLanguage(): string {
   return DICTATION_LANG === "fr-FR" ? "fr-FR" : "en-US";
 }
 
@@ -20,10 +13,33 @@ export function useFieldDictation(onSent: (text: string) => void) {
   const sessionRef = useRef<{ stop: () => void } | null>(null);
   const textRef = useRef("");
   const sentRef = useRef(onSent);
+  const langRef = useRef(usualLanguage());
+  const speechRef = useRef(true);
 
   useEffect(() => {
     sentRef.current = onSent;
   }, [onSent]);
+
+  useEffect(() => {
+    let ignore = false;
+    fetch("/api/lab")
+      .then((response) => response.json())
+      .then((body) => {
+        if (ignore) return;
+        if (body?.speechLang === "fr") langRef.current = "fr-FR";
+        else if (body?.speechLang === "en") langRef.current = "en-US";
+      })
+      .catch(() => undefined);
+    fetch("/api/session")
+      .then((response) => response.json())
+      .then((body) => {
+        if (!ignore) speechRef.current = speechRecognitionAllowed(body?.session?.speech === false);
+      })
+      .catch(() => undefined);
+    return () => {
+      ignore = true;
+    };
+  }, []);
 
   useEffect(() => () => sessionRef.current?.stop(), []);
 
@@ -35,21 +51,19 @@ export function useFieldDictation(onSent: (text: string) => void) {
     if (send && text.trim()) sentRef.current(text);
   }
 
-  async function toggle(field: string, base: string, apply: (value: string) => void) {
+  function toggle(field: string, base: string, apply: (value: string) => void) {
     if (listeningField === field) {
       finish(true);
       return;
     }
     if (listeningField) finish(true);
-    const response = await fetch("/api/session");
-    const body = await response.json().catch(() => null);
-    if (!speechRecognitionAllowed(body?.session?.speech === false)) {
+    if (!speechRef.current) {
       setNotice("The microphone stays off for real records. Type the text instead.");
       return;
     }
     textRef.current = base;
     const session = listenForDictation({
-      lang: await speechLanguage(),
+      lang: langRef.current,
       base,
       onText: (value) => {
         textRef.current = value;
