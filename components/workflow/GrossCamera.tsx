@@ -10,6 +10,8 @@ type Photo = { id: string; url: string };
 export function GrossCamera({ caseId, canCapture = true }: { caseId: string; canCapture?: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const saveRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [open, setOpen] = useState(false);
   const [viewing, setViewing] = useState<Photo | null>(null);
@@ -23,7 +25,7 @@ export function GrossCamera({ caseId, canCapture = true }: { caseId: string; can
 
   useEffect(() => {
     let ignore = false;
-    fetch(`/api/foundation?view=photos&caseId=${encodeURIComponent(caseId)}`)
+    fetch(`/api/foundation?view=photos&caseId=${encodeURIComponent(caseId)}`, { signal: AbortSignal.timeout(20_000) })
       .then((response) => response.json())
       .then((body) => {
         if (ignore || !Array.isArray(body.data)) return;
@@ -59,8 +61,13 @@ export function GrossCamera({ caseId, canCapture = true }: { caseId: string; can
   }, [open, viewing]);
 
   const stop = () => {
+    saveRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
+    setBusy(false);
+    setMessage("");
     setOpen(false);
   };
 
@@ -83,12 +90,20 @@ export function GrossCamera({ caseId, canCapture = true }: { caseId: string; can
   };
 
   const save = async (file: File): Promise<boolean> => {
+    const mine = saveRef.current;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 20_000);
+    abortRef.current = controller;
     setBusy(true);
-    setMessage("");
+    setMessage("Saving the photograph…");
     try {
-      const upload = await supabase.storage.from("case-files").upload(`${caseId}/${Date.now()}.jpg`, file, {
-        contentType: file.type || "image/jpeg",
-      });
+      const uploadOptions = { contentType: file.type || "image/jpeg", signal: controller.signal };
+      const upload = await supabase.storage.from("case-files").upload(
+        `${caseId}/${Date.now()}.jpg`,
+        file,
+        uploadOptions as { contentType: string },
+      );
+      if (saveRef.current !== mine) return false;
       if (!upload.data?.path) {
         setMessage(upload.error?.message || "The photo was not saved.");
         return false;
@@ -97,17 +112,25 @@ export function GrossCamera({ caseId, canCapture = true }: { caseId: string; can
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ action: "attachPhoto", caseId, path: upload.data.path }),
+        signal: controller.signal,
       });
-      const body = await response.json();
-      if (!response.ok || !body.url) {
-        setMessage(body.error || "The photo was not added to the case.");
+      const body = await response.json().catch(() => null);
+      if (saveRef.current !== mine) return false;
+      if (!response.ok || !body?.url) {
+        setMessage(body?.error || "The photo was not added to the case.");
         return false;
       }
       const photo = { id: String(body.id ?? upload.data.path), url: String(body.url) };
       setPhotos((current) => [...current, photo]);
+      setMessage("");
       return true;
+    } catch {
+      if (saveRef.current === mine) setMessage("The photo was not saved. Try again.");
+      return false;
     } finally {
-      setBusy(false);
+      window.clearTimeout(timer);
+      if (abortRef.current === controller) abortRef.current = null;
+      if (saveRef.current === mine) setBusy(false);
     }
   };
 
@@ -190,15 +213,15 @@ export function GrossCamera({ caseId, canCapture = true }: { caseId: string; can
           </div>
           <video ref={videoRef} autoPlay muted playsInline className="min-h-0 w-full flex-1 bg-black object-contain" />
           <div className="flex shrink-0 flex-col items-center gap-2 px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4">
-            {message && <p className="text-sm text-amber-200">{message}</p>}
+            {message && <p className="text-center text-sm text-amber-200">{message}</p>}
             <button
               type="button"
               onClick={() => void shoot()}
               disabled={busy}
-              aria-label="Take photo"
-              className="size-20 rounded-full border-4 border-white bg-white/90 shadow-lg hover:bg-white disabled:opacity-50"
+              aria-label={busy ? "Saving the photograph" : "Take photo"}
+              className="size-20 rounded-full border-4 border-white bg-white shadow-lg hover:bg-white/90 disabled:bg-zinc-400"
             >
-              <span className="sr-only">{busy ? "Saving..." : "Take photo"}</span>
+              <span className="sr-only">{busy ? "Saving the photograph" : "Take photo"}</span>
             </button>
           </div>
         </div>

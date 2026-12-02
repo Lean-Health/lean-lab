@@ -45,25 +45,31 @@ function LoginForm() {
     event.preventDefault();
     setBusy(true);
     setError(null);
-    const response = await fetch("/api/session", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email, password, code: code || undefined }),
-    });
-    const body = await response.json();
-    setBusy(false);
-    if (body.needsTotp) {
-      setNeedsCode(true);
-      setDemoCode(body.demoCode ?? null);
-      setError("Enter the 6-digit code from the authenticator.");
-      return;
+    try {
+      const response = await fetch("/api/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email, password, code: code || undefined }),
+        signal: AbortSignal.timeout(25_000),
+      });
+      const body = await response.json();
+      if (body.needsTotp) {
+        setNeedsCode(true);
+        setDemoCode(body.demoCode ?? null);
+        setError("Enter the 6-digit code from the authenticator.");
+        return;
+      }
+      if (!response.ok) {
+        setError(body.error ?? "Sign-in failed.");
+        return;
+      }
+      router.push(params.get("next") || "/");
+      router.refresh();
+    } catch {
+      setError("The laboratory did not answer. Try again.");
+    } finally {
+      setBusy(false);
     }
-    if (!response.ok) {
-      setError(body.error ?? "Sign-in failed.");
-      return;
-    }
-    router.push(params.get("next") || "/");
-    router.refresh();
   }
 
   return (

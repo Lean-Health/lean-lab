@@ -141,7 +141,7 @@ export function createLocalSupabase() {
     storage: {
       from() {
         return {
-          async upload(path: string, file: Blob, options?: { contentType?: string }) {
+          async upload(path: string, file: Blob, options?: { contentType?: string; signal?: AbortSignal }) {
             const body = new FormData();
             body.append("path", path);
             body.append("file", file, path.split("/").pop() || "upload");
@@ -150,8 +150,15 @@ export function createLocalSupabase() {
               typeof window === "undefined"
                 ? "http://127.0.0.1:3000/api/local-upload"
                 : "/api/local-upload";
-            const response = await fetch(url, { method: "POST", body });
-            return response.json() as Promise<{ data: { path: string } | null; error: { message: string } | null }>;
+            const response = await fetch(url, { method: "POST", body, signal: options?.signal });
+            const payload = (await response.json().catch(() => null)) as {
+              data: { path: string } | null;
+              error: { message: string } | null;
+            } | null;
+            if (!response.ok) {
+              return { data: null, error: { message: payload?.error?.message || "The photo was not saved." } };
+            }
+            return payload ?? { data: null, error: { message: "The photo was not saved." } };
           },
           getPublicUrl(path: string) {
             return { data: { publicUrl: `/api/files?path=${encodeURIComponent(path)}` } };
