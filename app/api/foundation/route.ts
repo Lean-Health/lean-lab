@@ -3,6 +3,7 @@ import { isRole, type Role } from "@/core/domain/foundation";
 import { openSession, SESSION_COOKIE } from "@/core/auth/session";
 import { storeFailure } from "@/lib/data-mode";
 import { applyFoundation, foundationView, type Actor } from "@/lib/foundation/apply";
+import { forgetStoredFile } from "@/lib/local-db/files";
 import { mutateLocal } from "@/lib/local-db/store";
 
 async function actorFrom(request: Request): Promise<Actor | null> {
@@ -34,6 +35,18 @@ export async function POST(request: Request) {
   try {
     const result = await mutateLocal((db) => applyFoundation(db, body as { action: string }, actor));
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
+    if (body.action === "removePhoto") {
+      const stored = result.data as { path?: unknown };
+      const filePath = String(stored?.path ?? "");
+      if (filePath) {
+        try {
+          await forgetStoredFile(filePath);
+        } catch (error) {
+          storeFailure(error);
+        }
+      }
+      return NextResponse.json({ removed: true });
+    }
     return NextResponse.json(result.data);
   } catch (error) {
     return NextResponse.json({ error: storeFailure(error) }, { status: 503 });

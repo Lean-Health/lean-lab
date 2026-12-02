@@ -309,6 +309,26 @@ describe("phase 2 foundations", () => {
     expect(photos[0]?.url).toContain("2026-0099");
   });
 
+  it("removes one gross photo and leaves the other", () => {
+    const db = emptyLocalDatabase();
+    ensureFoundation(db, now);
+    db.cases.push({ id: "2026-0099", status: "registered" });
+    const first = applyFoundation(db, { action: "attachPhoto", caseId: "2026-0099", path: "2026-0099/1.jpg" }, tech, now);
+    applyFoundation(db, { action: "attachPhoto", caseId: "2026-0099", path: "2026-0099/2.jpg" }, tech, now);
+    const denied = applyFoundation(db, { action: "removePhoto", caseId: "2026-0099", id: "missing" }, secretary, now);
+    expect(denied.ok).toBe(false);
+    const id = first.ok && first.data && typeof first.data === "object" && "id" in first.data ? first.data.id : "";
+    const removed = applyFoundation(db, { action: "removePhoto", caseId: "2026-0099", id }, tech, now);
+    expect(removed.ok).toBe(true);
+    if (!removed.ok) return;
+    const data = removed.data as { path?: string };
+    expect(data.path).toBe("2026-0099/1.jpg");
+    const photos = foundationView(db, "photos", new URLSearchParams({ caseId: "2026-0099" }), tech, now) as { path: string }[];
+    expect(photos.map((row) => row.path)).toEqual(["2026-0099/2.jpg"]);
+    const again = applyFoundation(db, { action: "removePhoto", caseId: "2026-0099", id }, tech, now);
+    expect(again.ok).toBe(false);
+  });
+
   it("lets an administrator add a person and name the laboratory", () => {
     const db = emptyLocalDatabase();
     ensureFoundation(db, now);

@@ -17,6 +17,7 @@ export function GrossCamera({ caseId, canCapture = true }: { caseId: string; can
   const [viewing, setViewing] = useState<Photo | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [pending, setPending] = useState<Photo | null>(null);
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -134,6 +135,31 @@ export function GrossCamera({ caseId, canCapture = true }: { caseId: string; can
     }
   };
 
+  const remove = async (photo: Photo) => {
+    setBusy(true);
+    setMessage("");
+    try {
+      const response = await fetch("/api/foundation", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "removePhoto", caseId, id: photo.id }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) {
+        setMessage(body?.error || "The photograph was not removed.");
+        return;
+      }
+      setPhotos((current) => current.filter((item) => item.id !== photo.id));
+      setViewing((current) => (current?.id === photo.id ? null : current));
+      setPending(null);
+    } catch {
+      setMessage("The photograph was not removed. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const shoot = async () => {
     const video = videoRef.current;
     if (!video || !video.videoWidth) {
@@ -190,17 +216,49 @@ export function GrossCamera({ caseId, canCapture = true }: { caseId: string; can
       {photos.length > 0 && (
         <div className="flex gap-2 overflow-x-auto">
           {photos.map((photo, index) => (
-            <button
-              key={photo.id}
-              type="button"
-              onClick={() => setViewing(photo)}
-              className="shrink-0 rounded-lg border border-zinc-600 p-0.5 hover:border-zinc-300"
-              aria-label={`Open photograph ${index + 1}`}
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={photo.url} alt="" className="h-16 w-16 rounded-md object-cover" />
-            </button>
+            <div key={photo.id} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setViewing(photo)}
+                className="rounded-lg border border-zinc-600 p-0.5 hover:border-zinc-300"
+                aria-label={`Open photograph ${index + 1}`}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={photo.url} alt="" className="h-16 w-16 rounded-md object-cover" />
+              </button>
+              {canCapture && (
+                <button
+                  type="button"
+                  onClick={() => setPending(photo)}
+                  aria-label={`Remove photograph ${index + 1}`}
+                  className="absolute -right-1 -top-1 flex size-6 items-center justify-center rounded-full bg-zinc-950 text-zinc-100 ring-1 ring-zinc-500 hover:bg-red-900"
+                >
+                  <X className="size-3.5" />
+                </button>
+              )}
+            </div>
           ))}
+        </div>
+      )}
+      {pending && !viewing && (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-zinc-200">
+          <span>Remove this photograph?</span>
+          <button
+            type="button"
+            onClick={() => void remove(pending)}
+            disabled={busy}
+            className="rounded-full bg-red-900 px-3 py-1 font-medium text-white hover:bg-red-800 disabled:opacity-50"
+          >
+            Remove
+          </button>
+          <button
+            type="button"
+            onClick={() => setPending(null)}
+            disabled={busy}
+            className="rounded-full px-3 py-1 text-zinc-300 hover:text-white"
+          >
+            Keep
+          </button>
         </div>
       )}
       {open && overlay(
@@ -235,6 +293,34 @@ export function GrossCamera({ caseId, canCapture = true }: { caseId: string; can
           </div>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={viewing.url} alt="Gross photograph for this case" className="min-h-0 w-full flex-1 object-contain" />
+          {canCapture && (
+            <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3 text-sm text-zinc-100">
+              {pending?.id === viewing.id ? (
+                <>
+                  <span>Remove this photograph?</span>
+                  <button
+                    type="button"
+                    onClick={() => void remove(viewing)}
+                    disabled={busy}
+                    className="rounded-full bg-red-800 px-4 py-2 font-medium hover:bg-red-700 disabled:opacity-50"
+                  >
+                    Remove
+                  </button>
+                  <button type="button" onClick={() => setPending(null)} disabled={busy} className="rounded-full px-4 py-2 text-zinc-300 hover:text-white">
+                    Keep
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setPending(viewing)}
+                  className="rounded-full bg-white/10 px-4 py-2 font-medium hover:bg-white/20"
+                >
+                  Remove photograph
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

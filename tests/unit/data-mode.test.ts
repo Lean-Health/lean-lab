@@ -2,6 +2,7 @@ import { readFileSync } from "fs";
 import path from "path";
 import { describe, expect, it } from "vitest";
 import { dataBackend, foundationApiFor } from "@/lib/data-mode";
+import { safeUploadPath } from "@/lib/local-db/files";
 
 describe("document store mode", () => {
   it("keeps the foundation API for the local file and the cloud document", () => {
@@ -26,6 +27,13 @@ describe("document store mode", () => {
       if (backend === undefined) delete process.env.DATA_BACKEND;
       else process.env.DATA_BACKEND = backend;
     }
+  });
+
+  it("accepts a case photo path and refuses a path that climbs out", () => {
+    expect(safeUploadPath("2026-0099/1.jpg")).toBe("2026-0099/1.jpg");
+    expect(safeUploadPath("/2026-0099/1.jpg")).toBe("2026-0099/1.jpg");
+    expect(safeUploadPath("../secret.jpg")).toBeNull();
+    expect(safeUploadPath("2026-0099/../../secret.jpg")).toBeNull();
   });
 
   it("keeps the cloud tables private in the migration", () => {
