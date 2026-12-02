@@ -121,6 +121,14 @@ export async function saveCloudFile(path: string, bytes: Buffer, contentType: st
   `);
 }
 
+export async function deleteCloudFile(path: string): Promise<void> {
+  const sql = database();
+  await ask(sql, sql`
+    delete from public.app_files
+    where path = ${path}
+  `);
+}
+
 export async function readCloudFile(path: string): Promise<{ bytes: Uint8Array; contentType: string } | null> {
   const sql = database();
   const rows = await ask(sql, sql<{ bytes: Uint8Array; content_type: string }[]>`

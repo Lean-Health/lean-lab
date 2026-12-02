@@ -792,6 +792,18 @@ export function applyFoundation(db: LocalDatabase, body: FoundationRequest, acto
     return { ok: true, data: { saved: true, id: db.attachments.at(-1)?.id ?? null, url: signedFileUrl(path) } };
   }
 
+  if (action === "removePhoto") {
+    const denied = requireCan(actor, "gross");
+    if (denied) return { ok: false, error: denied };
+    const index = db.attachments.findIndex(
+      (row) => row.id === body.id && row.case_id === body.caseId && row.kind === "gross_photo",
+    );
+    if (index < 0) return { ok: false, error: "This photograph is no longer on the case." };
+    const [removed] = db.attachments.splice(index, 1);
+    event(db, actor, String(body.caseId), "photo_removed", null, null);
+    return { ok: true, data: { removed: true, path: String(removed?.path ?? "") } };
+  }
+
   if (action === "saveLab") {
     const denied = requireCan(actor, "settings");
     if (denied) return { ok: false, error: denied };
