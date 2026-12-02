@@ -509,7 +509,6 @@ export function MacroWorkspaceClient({
                 <option value="4">4</option>
               </select>
             </label>
-            <GrossCamera caseId={caseId} />
             <span className="text-zinc-200">|</span>
             <span className="text-zinc-200">
               DOB: <span className="font-medium text-white">{formatDob(caseData.dob)}</span>
@@ -529,6 +528,9 @@ export function MacroWorkspaceClient({
           {finishing ? "Finishing..." : "Finish Case"}
         </Button>
       </header>
+      <div className="shrink-0 border-b border-zinc-800 px-6 py-3">
+        <GrossCamera caseId={caseId} />
+      </div>
 
       {/* Three-Column Layout */}
       <div className="flex flex-1 min-h-0">

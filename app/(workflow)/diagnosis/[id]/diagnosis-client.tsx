@@ -27,6 +27,7 @@ import { reportSigner, stainsForRequest } from "@/core/domain/demo-flow";
 import { organOf } from "@/core/domain/foundation";
 import { buildReportDocument, type ReportDocument, type ReportSignature } from "@/core/domain/report-document";
 import { CaseHistory } from "@/components/workflow/CaseHistory";
+import { GrossCamera } from "@/components/workflow/GrossCamera";
 import { useFieldDictation } from "@/components/workflow/use-dictation";
 import { TextBlockPicker } from "@/components/workflow/TextBlockPicker";
 import { ensureAiAccess } from "@/components/workflow/AiGate";
@@ -830,6 +831,9 @@ export function DiagnosisClient({
       </header>
       <div className="border-b border-zinc-800 px-6 py-2">
         <CaseHistory caseId={caseData.id} />
+      </div>
+      <div className="shrink-0 border-b border-zinc-800 px-6 py-3">
+        <GrossCamera caseId={caseData.id} canCapture={false} />
       </div>
 
       {/* Main Content - Split View */}
