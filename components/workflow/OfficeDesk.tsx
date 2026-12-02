@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { dueTone, isRole, type Role } from "@/core/domain/foundation";
+import { DEFAULT_JARGON_EN, DEFAULT_JARGON_FR } from "@/lib/jargon";
 
 type Section = "people" | "laboratory" | "activity" | "typing" | "delivery" | "quality" | "prices" | "alerts";
 
@@ -262,13 +263,43 @@ function PersonRow({ person, act }: { person: Person; act: (body: Record<string,
 }
 
 function Laboratory({ data, act }: { data: unknown; act: (body: Record<string, unknown>) => Promise<unknown> }) {
-  const profile = (data ?? {}) as { name?: string; logo?: string };
-  return <LaboratoryForm key={`${profile.name ?? ""}|${profile.logo ?? ""}`} name={profile.name ?? ""} logo={profile.logo ?? ""} act={act} />;
+  const profile = (data ?? {}) as { name?: string; logo?: string; speechLang?: string; jargon?: string };
+  return (
+    <LaboratoryForm
+      key={`${profile.name ?? ""}|${profile.speechLang ?? ""}|${profile.jargon?.length ?? 0}`}
+      name={profile.name ?? ""}
+      logo={profile.logo ?? ""}
+      speechLang={profile.speechLang === "fr" ? "fr" : "en"}
+      jargon={profile.jargon ?? DEFAULT_JARGON_EN}
+      act={act}
+    />
+  );
 }
 
-function LaboratoryForm({ name: savedName, logo: savedLogo, act }: { name: string; logo: string; act: (body: Record<string, unknown>) => Promise<unknown> }) {
+function LaboratoryForm({
+  name: savedName,
+  logo: savedLogo,
+  speechLang: savedSpeech,
+  jargon: savedJargon,
+  act,
+}: {
+  name: string;
+  logo: string;
+  speechLang: "fr" | "en";
+  jargon: string;
+  act: (body: Record<string, unknown>) => Promise<unknown>;
+}) {
   const [name, setName] = useState(savedName);
   const [logo, setLogo] = useState(savedLogo);
+  const [speechLang, setSpeechLang] = useState<"fr" | "en">(savedSpeech);
+  const [jargon, setJargon] = useState(savedJargon);
+
+  function chooseLanguage(next: "fr" | "en") {
+    const currentDefault = speechLang === "fr" ? DEFAULT_JARGON_FR : DEFAULT_JARGON_EN;
+    const nextDefault = next === "fr" ? DEFAULT_JARGON_FR : DEFAULT_JARGON_EN;
+    if (jargon.trim() === currentDefault.trim()) setJargon(nextDefault);
+    setSpeechLang(next);
+  }
 
   return (
     <section>
@@ -280,7 +311,7 @@ function LaboratoryForm({ name: savedName, logo: savedLogo, act }: { name: strin
         className="mt-6 max-w-lg rounded-2xl border border-zinc-800 bg-zinc-900/40 p-5"
         onSubmit={(event) => {
           event.preventDefault();
-          void act({ action: "saveLab", name, logo });
+          void act({ action: "saveLab", name, logo, speechLang, jargon });
         }}
       >
         <div className="flex items-center gap-4">
@@ -315,6 +346,36 @@ function LaboratoryForm({ name: savedName, logo: savedLogo, act }: { name: strin
         <div className="mt-4">
           <Field label="Laboratory name" value={name} onChange={setName} />
         </div>
+        <div className="mt-4">
+          <p className="text-sm text-zinc-400">Dictation language</p>
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              aria-pressed={speechLang === "fr"}
+              onClick={() => chooseLanguage("fr")}
+              className={`rounded-full px-4 py-2 text-sm ${speechLang === "fr" ? "bg-white text-zinc-950" : "text-zinc-300 hover:bg-zinc-800"}`}
+            >
+              Français
+            </button>
+            <button
+              type="button"
+              aria-pressed={speechLang === "en"}
+              onClick={() => chooseLanguage("en")}
+              className={`rounded-full px-4 py-2 text-sm ${speechLang === "en" ? "bg-white text-zinc-950" : "text-zinc-300 hover:bg-zinc-800"}`}
+            >
+              English
+            </button>
+          </div>
+        </div>
+        <label className="mt-4 block text-sm text-zinc-400">
+          Jargon, one word per line
+          <textarea
+            value={jargon}
+            onChange={(event) => setJargon(event.target.value)}
+            rows={8}
+            className="mt-1 w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-sm text-zinc-100"
+          />
+        </label>
         <div className="mt-4 flex gap-2">
           <button type="submit" className="rounded-xl bg-white px-4 py-2 text-sm font-medium text-zinc-950">Save</button>
           {logo && (

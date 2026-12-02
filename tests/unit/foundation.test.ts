@@ -329,6 +329,27 @@ describe("phase 2 foundations", () => {
     expect(again.ok).toBe(false);
   });
 
+  it("keeps a photograph on the chosen specimen and stores its caption", () => {
+    const db = emptyLocalDatabase();
+    ensureFoundation(db, now);
+    db.cases.push({ id: "2026-0099", status: "registered" });
+    db.specimens.push({ id: "spec-b", case_id: "2026-0099", label: "B" });
+    const missing = applyFoundation(db, { action: "attachPhoto", caseId: "2026-0099", path: "2026-0099/1.jpg", specimenId: "other" }, tech, now);
+    expect(missing.ok).toBe(false);
+    const saved = applyFoundation(db, { action: "attachPhoto", caseId: "2026-0099", path: "2026-0099/1.jpg", specimenId: "spec-b" }, tech, now);
+    expect(saved.ok).toBe(true);
+    const id = saved.ok && saved.data && typeof saved.data === "object" && "id" in saved.data ? saved.data.id : "";
+    const caption = applyFoundation(db, { action: "captionPhoto", caseId: "2026-0099", id, caption: "Longest core 12 mm." }, tech, now);
+    expect(caption.ok).toBe(true);
+    const photos = foundationView(db, "photos", new URLSearchParams({ caseId: "2026-0099" }), tech, now) as { specimenId: string; caption: string }[];
+    expect(photos).toEqual([expect.objectContaining({ specimenId: "spec-b", caption: "Longest core 12 mm." })]);
+    const admin: Actor = { id: "admin.lab@lab.local", role: "admin", name: "Lab Admin" };
+    const french = applyFoundation(db, { action: "saveLab", name: "Cabinet Lyon", logo: "", speechLang: "fr", jargon: "formol\ncassette" }, admin, now);
+    expect(french.ok).toBe(true);
+    expect(labProfile(db).speechLang).toBe("fr");
+    expect(labProfile(db).jargon).toContain("formol");
+  });
+
   it("lets an administrator add a person and name the laboratory", () => {
     const db = emptyLocalDatabase();
     ensureFoundation(db, now);
@@ -361,7 +382,7 @@ describe("phase 2 foundations", () => {
 
     const named = applyFoundation(db, { action: "saveLab", name: "Hôpital Saint-Exupéry", logo: "" }, admin, now);
     expect(named.ok).toBe(true);
-    expect(labProfile(db)).toEqual({ name: "Hôpital Saint-Exupéry", logo: "" });
+    expect(labProfile(db)).toMatchObject({ name: "Hôpital Saint-Exupéry", logo: "", speechLang: "en" });
     const refusedName = applyFoundation(db, { action: "saveLab", name: "X", logo: "" }, secretary, now);
     expect(refusedName.ok).toBe(false);
     const tiny = "data:image/png;base64," + "A".repeat(20);

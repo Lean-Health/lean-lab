@@ -25,6 +25,7 @@ export function TextBlockPicker({
   const [title, setTitle] = useState("");
   const [note, setNote] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
+  const [open, setOpen] = useState(false);
 
   useEffect(() => {
     const organQuery = organ ? `&organ=${encodeURIComponent(organ)}` : "";
@@ -62,7 +63,16 @@ export function TextBlockPicker({
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+    <div className="mb-2 text-xs text-zinc-400">
+      <button
+        type="button"
+        onClick={() => setOpen((current) => !current)}
+        className="rounded-full px-2 py-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+        aria-expanded={open}
+      >
+        {open ? "Hide phrases" : "Phrases"}
+      </button>
+      {open && <div className="mt-2 flex flex-wrap items-center gap-2">
       {blocks.length > 0 && (
         <label className="inline-flex items-center gap-2">
           Template
@@ -103,6 +113,7 @@ export function TextBlockPicker({
         </>
       )}
       {note && <span className="text-zinc-500">{note}</span>}
+      </div>}
     </div>
   );
 }

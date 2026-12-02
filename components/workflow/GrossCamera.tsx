@@ -2,12 +2,22 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Camera, X } from "lucide-react";
+import { Camera, ChevronLeft, ChevronRight, Mic, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { useFieldDictation } from "@/components/workflow/use-dictation";
 
-type Photo = { id: string; url: string };
+type SpecimenChip = { id: string; label: string };
+type Photo = { id: string; url: string; specimenId: string | null; caption: string };
 
-export function GrossCamera({ caseId, canCapture = true }: { caseId: string; canCapture?: boolean }) {
+export function GrossCamera({
+  caseId,
+  canCapture = true,
+  specimens = [],
+}: {
+  caseId: string;
+  canCapture?: boolean;
+  specimens?: SpecimenChip[];
+}) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const saveRef = useRef(0);
@@ -18,11 +28,29 @@ export function GrossCamera({ caseId, canCapture = true }: { caseId: string; can
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState<Photo | null>(null);
+  const [selected, setSelected] = useState(specimens[0]?.id ?? "");
   const [mounted, setMounted] = useState(false);
+  const touchX = useRef<number | null>(null);
+  const { listeningField, toggle: toggleDictation } = useFieldDictation(() => undefined);
 
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  useEffect(() => {
+    if (!canCapture || !viewing) return;
+    const id = viewing.id;
+    const caption = viewing.caption;
+    const timer = window.setTimeout(() => {
+      void fetch("/api/foundation", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "captionPhoto", caseId, id, caption }),
+        signal: AbortSignal.timeout(20_000),
+      }).catch(() => undefined);
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [canCapture, caseId, viewing]);
 
   useEffect(() => {
     let ignore = false;
@@ -30,7 +58,12 @@ export function GrossCamera({ caseId, canCapture = true }: { caseId: string; can
       .then((response) => response.json())
       .then((body) => {
         if (ignore || !Array.isArray(body.data)) return;
-        setPhotos(body.data.filter((row: Photo) => row?.url).map((row: Photo) => ({ id: String(row.id), url: String(row.url) })));
+        setPhotos(body.data.filter((row: Photo) => row?.url).map((row: Photo) => ({
+          id: String(row.id),
+          url: String(row.url),
+          specimenId: row.specimenId ? String(row.specimenId) : null,
+          caption: typeof row.caption === "string" ? row.caption : "",
+        })));
       })
       .catch(() => undefined);
     return () => {
@@ -53,13 +86,22 @@ export function GrossCamera({ caseId, canCapture = true }: { caseId: string; can
   useEffect(() => {
     if (!open && !viewing) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key === "Escape") {
       if (viewing) setViewing(null);
       else stop();
+      return;
+    }
+    if (!viewing) return;
+    const visible = specimens.length > 1
+      ? photos.filter((photo) => !photo.specimenId || photo.specimenId === selected)
+      : photos;
+    const index = visible.findIndex((photo) => photo.id === viewing.id);
+    if (event.key === "ArrowRight" && visible[index + 1]) setViewing(visible[index + 1]);
+    if (event.key === "ArrowLeft" && visible[index - 1]) setViewing(visible[index - 1]);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, viewing]);
+  }, [open, viewing, photos, selected, specimens.length]);
 
   const stop = () => {
     saveRef.current += 1;
@@ -112,7 +154,12 @@ export function GrossCamera({ caseId, canCapture = true }: { caseId: string; can
       const response = await fetch("/api/foundation", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "attachPhoto", caseId, path: upload.data.path }),
+        body: JSON.stringify({
+          action: "attachPhoto",
+          caseId,
+          path: upload.data.path,
+          specimenId: specimens.length > 1 ? selected || specimens[0]?.id : undefined,
+        }),
         signal: controller.signal,
       });
       const body = await response.json().catch(() => null);
@@ -121,7 +168,12 @@ export function GrossCamera({ caseId, canCapture = true }: { caseId: string; can
         setMessage(body?.error || "The photo was not added to the case.");
         return false;
       }
-      const photo = { id: String(body.id ?? upload.data.path), url: String(body.url) };
+      const photo = {
+        id: String(body.id ?? upload.data.path),
+        url: String(body.url),
+        specimenId: specimens.length > 1 ? selected || specimens[0]?.id || null : null,
+        caption: "",
+      };
       setPhotos((current) => [...current, photo]);
       setMessage("");
       return true;
@@ -176,6 +228,30 @@ export function GrossCamera({ caseId, canCapture = true }: { caseId: string; can
     if (saved) stop();
   };
 
+  const shown = specimens.length > 1
+    ? photos.filter((photo) => !photo.specimenId || photo.specimenId === (selected || specimens[0]?.id))
+    : photos;
+  const viewIndex = viewing ? shown.findIndex((photo) => photo.id === viewing.id) : -1;
+
+  const rememberCaption = (id: string, caption: string) => {
+    setPhotos((current) => current.map((photo) => (photo.id === id ? { ...photo, caption } : photo)));
+    setViewing((current) => (current?.id === id ? { ...current, caption } : current));
+  };
+
+  const persistCaption = (id: string, caption: string) => {
+    void fetch("/api/foundation", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "captionPhoto", caseId, id, caption }),
+      signal: AbortSignal.timeout(20_000),
+    }).catch(() => undefined);
+  };
+
+  const move = (delta: number) => {
+    const next = shown[viewIndex + delta];
+    if (next) setViewing(next);
+  };
+
   const overlay = (node: React.ReactNode) => (mounted ? createPortal(node, document.body) : null);
 
   return (
@@ -206,6 +282,17 @@ export function GrossCamera({ caseId, canCapture = true }: { caseId: string; can
                 }}
               />
             </label>
+            {specimens.length > 1 && specimens.map((specimen) => (
+              <button
+                key={specimen.id}
+                type="button"
+                aria-pressed={(selected || specimens[0]?.id) === specimen.id}
+                onClick={() => setSelected(specimen.id)}
+                className={`h-10 rounded-full px-4 text-sm font-medium ${(selected || specimens[0]?.id) === specimen.id ? "bg-white text-zinc-950" : "border border-zinc-600 text-zinc-200 hover:bg-zinc-800"}`}
+              >
+                {specimen.label}
+              </button>
+            ))}
           </>
         )}
         {!canCapture && photos.length === 0 && (
@@ -213,9 +300,11 @@ export function GrossCamera({ caseId, canCapture = true }: { caseId: string; can
         )}
       </div>
       {message && !open && <p className="text-sm text-amber-200">{message}</p>}
-      {photos.length > 0 && (
+      {shown.length > 0 && (
         <div className="flex gap-2 overflow-x-auto">
-          {photos.map((photo, index) => (
+          {shown.map((photo, index) => {
+            const specimenLabel = specimens.find((specimen) => specimen.id === photo.specimenId)?.label;
+            return (
             <div key={photo.id} className="relative shrink-0">
               <button
                 type="button"
@@ -225,6 +314,9 @@ export function GrossCamera({ caseId, canCapture = true }: { caseId: string; can
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={photo.url} alt="" className="h-16 w-16 rounded-md object-cover" />
+                {specimenLabel && specimens.length > 1 && (
+                  <span className="absolute bottom-1 left-1 rounded bg-black/70 px-1 text-[10px] font-medium text-white">{specimenLabel}</span>
+                )}
               </button>
               {canCapture && (
                 <button
@@ -237,7 +329,8 @@ export function GrossCamera({ caseId, canCapture = true }: { caseId: string; can
                 </button>
               )}
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
       {pending && !viewing && (
@@ -285,16 +378,71 @@ export function GrossCamera({ caseId, canCapture = true }: { caseId: string; can
         </div>
       )}
       {viewing && overlay(
-        <div className="fixed inset-0 z-[230] flex flex-col bg-black" role="dialog" aria-modal="true" aria-label="Photograph">
-          <div className="flex shrink-0 justify-end px-4 pt-[max(0.75rem,env(safe-area-inset-top))]">
+        <div
+          className="fixed inset-0 z-[230] flex flex-col bg-black"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Photograph"
+          onTouchStart={(event) => {
+            touchX.current = event.changedTouches[0]?.clientX ?? null;
+          }}
+          onTouchEnd={(event) => {
+            const start = touchX.current;
+            touchX.current = null;
+            if (start == null) return;
+            const delta = (event.changedTouches[0]?.clientX ?? start) - start;
+            if (delta > 50) move(-1);
+            if (delta < -50) move(1);
+          }}
+        >
+          <div className="flex shrink-0 items-center justify-between px-4 pt-[max(0.75rem,env(safe-area-inset-top))]">
+            <p className="text-sm text-white">{viewIndex >= 0 ? `${viewIndex + 1} / ${shown.length}` : ""}</p>
             <button type="button" onClick={() => setViewing(null)} className="rounded-full p-2 text-white hover:bg-white/10" aria-label="Close photograph">
               <X className="size-6" />
             </button>
           </div>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={viewing.url} alt="Gross photograph for this case" className="min-h-0 w-full flex-1 object-contain" />
+          <div className="relative min-h-0 flex-1">
+            {viewIndex > 0 && (
+              <button type="button" onClick={() => move(-1)} aria-label="Previous photograph" className="absolute left-2 top-1/2 z-10 -translate-y-1/2 rounded-full bg-black/50 p-2 text-white">
+                <ChevronLeft className="size-7" />
+              </button>
+            )}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={viewing.url} alt="Gross photograph for this case" className="h-full w-full object-contain" />
+            {viewIndex >= 0 && viewIndex < shown.length - 1 && (
+              <button type="button" onClick={() => move(1)} aria-label="Next photograph" className="absolute right-2 top-1/2 z-10 -translate-y-1/2 rounded-full bg-black/50 p-2 text-white">
+                <ChevronRight className="size-7" />
+              </button>
+            )}
+          </div>
+          <div className="flex shrink-0 flex-col gap-3 px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3">
+            {canCapture ? (
+              <div className="flex items-center gap-2">
+                <input
+                  value={viewing.caption}
+                  onChange={(event) => rememberCaption(viewing.id, event.target.value)}
+                  onBlur={(event) => persistCaption(viewing.id, event.target.value)}
+                  placeholder="Caption"
+                  aria-label="Photograph caption"
+                  className="h-10 min-w-0 flex-1 rounded-full border border-white/20 bg-white/10 px-4 text-sm text-white placeholder:text-zinc-400"
+                />
+                <button
+                  type="button"
+                  onClick={() => void toggleDictation("caption", viewing.caption, (value) => {
+                    rememberCaption(viewing.id, value);
+                    persistCaption(viewing.id, value);
+                  })}
+                  className={`inline-flex h-10 items-center gap-2 rounded-full px-4 text-sm text-white ${listeningField === "caption" ? "bg-red-800" : "bg-white/10 hover:bg-white/20"}`}
+                >
+                  <Mic className="size-4" />
+                  {listeningField === "caption" ? "Listening" : "Dictate"}
+                </button>
+              </div>
+            ) : viewing.caption ? (
+              <p className="text-center text-sm text-zinc-200">{viewing.caption}</p>
+            ) : null}
           {canCapture && (
-            <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3 text-sm text-zinc-100">
+            <div className="flex flex-wrap items-center justify-center gap-3 text-sm text-zinc-100">
               {pending?.id === viewing.id ? (
                 <>
                   <span>Remove this photograph?</span>
@@ -321,6 +469,7 @@ export function GrossCamera({ caseId, canCapture = true }: { caseId: string; can
               )}
             </div>
           )}
+          </div>
         </div>
       )}
     </div>
