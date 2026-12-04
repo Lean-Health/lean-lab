@@ -34,6 +34,7 @@ async function writeDatabase(db: LocalDatabase) {
 }
 
 async function withLock<T>(fn: () => Promise<T>): Promise<T> {
+  await mkdir(path.dirname(filePath), { recursive: true });
   const lock = `${filePath}.lock`;
   const started = Date.now();
   for (;;) {
