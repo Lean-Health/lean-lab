@@ -2,11 +2,12 @@
 
 import { useEffect, useMemo, useState, useCallback } from "react";
 import QRCode from "react-qr-code";
-import { Upload, ScanLine, Loader2, Plus, Trash2 } from "lucide-react";
+import { Upload, ScanLine, Loader2, Plus, Trash2, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { extractDataFromPdf } from "@/app/actions/process-pdf";
 import { scanMedicalRequest } from "@/app/actions/scan-request";
 import { ensureAiAccess } from "@/components/workflow/AiGate";
@@ -28,6 +29,40 @@ import { isAiEnabled } from "@/core/ai/provider";
 import { Inter } from "next/font/google";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
+
+type RequestPreview = { url: string; kind: "pdf" | "image" };
+
+function previewKind(file: File): RequestPreview["kind"] {
+  if (file.type.startsWith("image/") || /\.(png|jpe?g|webp|svg)$/i.test(file.name)) return "image";
+  return "pdf";
+}
+
+function storedPreview(url: string): RequestPreview {
+  const path = url.split("?")[0] ?? url;
+  const kind = /\.(png|jpe?g|webp|svg)$/i.test(path) ? "image" : "pdf";
+  return { url, kind };
+}
+
+function RequestDocument({ preview, className }: { preview: RequestPreview; className?: string }) {
+  if (preview.kind === "image") {
+    return (
+      // Blob and local request files are not next/image sources.
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={preview.url}
+        alt="Scanned request"
+        className={cn("w-full rounded-xl border border-zinc-700 bg-white object-contain", className)}
+      />
+    );
+  }
+  return (
+    <iframe
+      src={preview.url}
+      title="Scanned request"
+      className={cn("w-full rounded-xl border border-zinc-700 bg-white", className)}
+    />
+  );
+}
 
 interface ExistingSpecimen {
   id?: string;
@@ -224,6 +259,8 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
   const [scanLoading, setScanLoading] = useState(false);
   const [scanToast, setScanToast] = useState(false);
   const [errorToast, setErrorToast] = useState<string | null>(null);
+  const [panel, setPanel] = useState("case");
+  const [localPreview, setLocalPreview] = useState<RequestPreview | null>(null);
 
   const patientName = [name.trim(), surname.trim()].filter(Boolean).join(" ");
   const age = useMemo(() => calculateAge(dob), [dob]);
@@ -271,6 +308,23 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
     }
   }, [isOpen, existingCase]);
 
+  const openKey = isOpen ? (existingCase?.id ?? "new") : "";
+  useEffect(() => {
+    setPanel("case");
+    setLocalPreview((current) => {
+      if (current?.url.startsWith("blob:")) URL.revokeObjectURL(current.url);
+      return null;
+    });
+  }, [openKey]);
+
+  const rememberFile = useCallback((file: File) => {
+    const url = URL.createObjectURL(file);
+    setLocalPreview((current) => {
+      if (current?.url.startsWith("blob:")) URL.revokeObjectURL(current.url);
+      return { url, kind: previewKind(file) };
+    });
+  }, []);
+
   const runScan = useCallback(
     async (file: File, fallbackUrl?: string) => {
       const lower = file.name.toLowerCase();
@@ -287,6 +341,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
         return;
       }
 
+      rememberFile(file);
       setScanLoading(true);
       try {
         let requestHref = fallbackUrl ?? null;
@@ -346,7 +401,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
         setScanLoading(false);
       }
     },
-    [name, surname, dob, specimenType, referringDoctor]
+    [name, surname, dob, specimenType, referringDoctor, rememberFile]
   );
 
   const handleAiScan = useCallback(
@@ -364,8 +419,18 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
       const file = e.target.files?.[0];
       if (!file || !file.name.toLowerCase().endsWith(".pdf")) return;
 
+      rememberFile(file);
       setPdfLoading(true);
       try {
+        const path = `uploads/${Date.now()}_${file.name}`;
+        const { data: uploadData, error: uploadError } = await supabase.storage
+          .from("requests")
+          .upload(path, file, { contentType: file.type || "application/pdf", upsert: false });
+        if (!uploadError && uploadData) {
+          const { data } = supabase.storage.from("requests").getPublicUrl(uploadData.path);
+          setRequestUrl(data.publicUrl);
+        }
+
         const formData = new FormData();
         formData.append("file", file);
         const extracted = await extractDataFromPdf(formData);
@@ -384,15 +449,6 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
         if (extracted.specimenType) setSpecimenType(specimenChoice(extracted.specimenType));
         if (extracted.clinicalNotes) setClinicalNotes(extracted.clinicalNotes);
 
-        const path = `uploads/${Date.now()}_${file.name}`;
-        const { data: uploadData, error: uploadError } = await supabase.storage
-          .from("requests")
-          .upload(path, file, { contentType: file.type || "application/pdf", upsert: false });
-        if (!uploadError && uploadData) {
-          const { data } = supabase.storage.from("requests").getPublicUrl(uploadData.path);
-          setRequestUrl(data.publicUrl);
-        }
-
         setPdfToast(true);
         setTimeout(() => setPdfToast(false), 3000);
       } catch (err) {
@@ -404,7 +460,7 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
         e.target.value = "";
       }
     },
-    []
+    [rememberFile]
   );
 
   const handleSubmit = async () => {
@@ -572,12 +628,14 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
     }
   };
 
+  const shownRequest = localPreview ?? (requestUrl ? storedPreview(requestUrl) : null);
+
   return (
     <Sheet open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <SheetContent
         side="right"
         className={cn(
-          "flex w-full max-w-md flex-col overflow-hidden border-zinc-800 bg-zinc-950 text-zinc-50 sm:max-w-lg",
+          "flex w-full max-w-md flex-col overflow-hidden border-zinc-800 bg-zinc-950 text-zinc-50 sm:max-w-2xl",
           inter.variable
         )}
         style={{ fontFamily: "var(--font-inter), sans-serif" }}
@@ -591,7 +649,15 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
           </SheetDescription>
         </SheetHeader>
 
-        <div className="flex-1 overflow-y-auto py-6">
+        <Tabs value={panel} onValueChange={setPanel} className="flex min-h-0 flex-1 flex-col">
+          <TabsList className="mt-4 grid w-full grid-cols-2 bg-zinc-900">
+            <TabsTrigger value="case">Case</TabsTrigger>
+            <TabsTrigger value="request">
+              <FileText className="size-4" />
+              Request
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="case" className="min-h-0 overflow-y-auto py-6">
           <div className="space-y-8">
             {/* Case ID + Urgent */}
             <section className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-zinc-800 bg-zinc-900/50 p-4">
@@ -671,6 +737,18 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
                 <p className="text-sm text-emerald-400">
                   Data extracted from PDF!
                 </p>
+              )}
+              {shownRequest && (
+                <button
+                  type="button"
+                  onClick={() => setPanel("request")}
+                  className="block w-full text-left"
+                >
+                  <RequestDocument preview={shownRequest} className="h-64" />
+                  <span className="mt-2 block text-xs text-zinc-400">
+                    Scanned request. Open the Request tab to read it while you check the fields.
+                  </span>
+                </button>
               )}
             </section>
 
@@ -906,7 +984,17 @@ export function NewCaseSheet({ isOpen, onClose, onSave, existingCase }: NewCaseS
               </div>
             </section>
           </div>
-        </div>
+          </TabsContent>
+          <TabsContent value="request" forceMount className="min-h-0 flex-1 overflow-hidden py-4 data-[state=inactive]:hidden">
+            {shownRequest ? (
+              <RequestDocument preview={shownRequest} className="h-full min-h-[70vh]" />
+            ) : (
+              <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-zinc-700 text-sm text-zinc-400">
+                No request scanned yet.
+              </div>
+            )}
+          </TabsContent>
+        </Tabs>
 
         <SheetFooter className="border-t border-zinc-800 pt-4">
           <Button
