@@ -167,7 +167,6 @@ export function CoordinatorContent() {
   useEffect(() => {
     const ids = unassignedKey ? unassignedKey.split(",") : [];
     if (!usesFoundationApi() || ids.length === 0) {
-      setSuggestionReasons({});
       return;
     }
     let ignore = false;
