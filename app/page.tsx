@@ -1,10 +1,12 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { DueMark } from "@/components/workflow/DueMark";
 import { cn } from "@/lib/utils";
+import { isRole, type Role } from "@/core/domain/foundation";
+import { caseHrefForRole, homeWorkForRole, type HomeCase, type HomeReason } from "@/lib/home-work";
 import {
   Search,
   Inbox,
@@ -24,13 +26,9 @@ type CaseStatus =
   | "archived"
   | "finalized";
 
-interface CaseRow {
-  id: string;
-  patient_name: string;
+interface CaseRow extends HomeCase {
   status: CaseStatus;
   dob?: string | null;
-  assigned_pathologist?: string | null;
-  due_at?: string | null;
 }
 
 function getStatusDisplay(status: CaseStatus): {
@@ -85,6 +83,14 @@ function formatDob(dob: string | null | undefined): string {
   return `${day}/${month}/${year}`;
 }
 
+function reasonLabel(reason: HomeReason): string {
+  if (reason === "late") return "Late";
+  if (reason === "urgent") return "Urgent";
+  if (reason === "held") return "Held";
+  if (reason === "due") return "Due soon";
+  return "Open";
+}
+
 const DEBOUNCE_MS = 300;
 
 export default function LandingPage() {
@@ -93,7 +99,11 @@ export default function LandingPage() {
   const [results, setResults] = useState<CaseRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [name, setName] = useState("");
+  const [role, setRole] = useState<Role | null>(null);
   const [roleLabel, setRoleLabel] = useState("");
+  const [cases, setCases] = useState<HomeCase[]>([]);
+  const [workLoading, setWorkLoading] = useState(true);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let ignore = false;
@@ -102,8 +112,11 @@ export default function LandingPage() {
       .then((body) => {
         if (ignore) return;
         setName(typeof body.session?.name === "string" ? body.session.name : "");
-        const role = body.session?.role;
-        setRoleLabel(typeof role === "string" && role.length > 0 ? role.charAt(0).toUpperCase() + role.slice(1) : "");
+        const nextRole = body.session?.role;
+        if (typeof nextRole === "string" && isRole(nextRole)) {
+          setRole(nextRole);
+          setRoleLabel(nextRole.charAt(0).toUpperCase() + nextRole.slice(1));
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -122,16 +135,51 @@ export default function LandingPage() {
     return () => clearTimeout(t);
   }, [searchTerm]);
 
+  useEffect(() => {
+    const blurSearch = () => {
+      if (document.activeElement === searchRef.current) searchRef.current?.blur();
+    };
+    blurSearch();
+    const first = window.setTimeout(blurSearch, 0);
+    return () => window.clearTimeout(first);
+  }, []);
+
+  const loadWork = useCallback(async () => {
+    setWorkLoading(true);
+    const { data, error } = await supabase
+      .from("cases")
+      .select("id, patient_name, status, assigned_pathologist, is_urgent, due_at, billing_status, created_at")
+      .order("created_at", { ascending: false });
+    if (error) {
+      console.error("Home work error:", JSON.stringify(error, null, 2));
+      setCases([]);
+    } else {
+      setCases((data ?? []) as HomeCase[]);
+    }
+    setWorkLoading(false);
+  }, []);
+
+  useEffect(() => {
+    const first = window.setTimeout(() => {
+      void loadWork();
+    }, 0);
+    return () => window.clearTimeout(first);
+  }, [loadWork]);
+
   const search = useCallback(async () => {
     if (!debouncedTerm) {
       setResults([]);
       return;
     }
     setLoading(true);
+    const hideIdentity = role === "technician" || role === "coordinator";
+    const filter = hideIdentity
+      ? `id.ilike.%${debouncedTerm}%`
+      : `id.ilike.%${debouncedTerm}%,patient_name.ilike.%${debouncedTerm}%`;
     const { data, error } = await supabase
       .from("cases")
-      .select("id, patient_name, status, dob, assigned_pathologist, due_at")
-      .or(`id.ilike.%${debouncedTerm}%,patient_name.ilike.%${debouncedTerm}%`)
+      .select("id, patient_name, status, dob, assigned_pathologist, due_at, is_urgent, billing_status, created_at")
+      .or(filter)
       .order("created_at", { ascending: false })
       .limit(20);
 
@@ -142,7 +190,7 @@ export default function LandingPage() {
       setResults((data ?? []) as CaseRow[]);
     }
     setLoading(false);
-  }, [debouncedTerm]);
+  }, [debouncedTerm, role]);
 
   useEffect(() => {
     const first = window.setTimeout(() => {
@@ -151,8 +199,11 @@ export default function LandingPage() {
     return () => window.clearTimeout(first);
   }, [search]);
 
+  const work = role ? homeWorkForRole(role, name, cases, new Date()) : null;
+  const hideIdentity = work?.hideIdentity ?? false;
+
   return (
-    <div className="flex min-h-full flex-col bg-zinc-950">
+    <div className="flex h-full min-h-0 flex-col overflow-y-auto bg-zinc-950">
       <header className="flex items-center justify-between border-b border-zinc-800/80 px-6 py-4">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-zinc-50">
@@ -169,17 +220,16 @@ export default function LandingPage() {
           Sign out
         </button>
       </header>
-      <div className="mx-auto w-full max-w-2xl px-6 pt-16">
-        <div className="mb-12 text-center">
-          <p className="bg-gradient-to-r from-zinc-100 via-zinc-200 to-zinc-100 bg-clip-text text-4xl font-bold tracking-tight text-transparent drop-shadow-[0_0_24px_rgba(255,255,255,0.15)]">
+      <div className="mx-auto w-full max-w-2xl px-6 pt-10 pb-24">
+        <div className="mb-8 text-center">
+          <p className="bg-gradient-to-r from-zinc-100 via-zinc-200 to-zinc-100 bg-clip-text text-3xl font-bold tracking-tight text-transparent drop-shadow-[0_0_24px_rgba(255,255,255,0.15)]">
             LeanLab
           </p>
-          <p className="mt-2 text-sm text-zinc-500">
+          <p className="mt-1 text-sm text-zinc-500">
             Pathology OS
           </p>
         </div>
 
-        {/* Search Bar */}
         <div className="relative">
           <div className="flex items-center gap-3 rounded-2xl border border-zinc-700/80 bg-white/5 px-6 py-4 shadow-xl backdrop-blur-xl transition-all focus-within:border-zinc-500 focus-within:bg-white/10 focus-within:shadow-[0_0_24px_rgba(255,255,255,0.06)]">
             {loading ? (
@@ -188,67 +238,148 @@ export default function LandingPage() {
               <Search className="size-6 shrink-0 text-zinc-400" />
             )}
             <input
+              ref={searchRef}
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search by Case ID or Patient Name..."
+              placeholder={hideIdentity ? "Search by Case ID..." : "Search by Case ID or Patient Name..."}
+              autoComplete="off"
+              autoFocus={false}
               className="flex-1 bg-transparent text-lg text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
-              autoFocus
             />
           </div>
         </div>
 
-        {/* Results */}
+        {debouncedTerm ? (
         <div className="mt-8 space-y-3">
-          {debouncedTerm && results.length === 0 && !loading && (
+          {results.length === 0 && !loading && (
             <p className="text-center text-sm text-zinc-500">
               No cases found.
             </p>
           )}
-          {!debouncedTerm && (
-            <p className="text-center text-sm text-zinc-500">
-              Start typing to search.
-            </p>
-          )}
           {results.map((c) => {
             const { label, icon: Icon, className } = getStatusDisplay(c.status);
+            const href = role ? caseHrefForRole(role, c) : "/";
             return (
               <Link
                 key={c.id}
-                href={`/diagnosis/${c.id}`}
+                href={href}
                 className="block rounded-2xl border border-zinc-700/60 bg-white/5 p-5 transition-all hover:border-zinc-600 hover:bg-white/10 hover:shadow-lg"
               >
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="min-w-0 shrink">
                     <p className="font-mono text-sm font-medium text-zinc-400">
-                      {c.id}
+                      {c.id} <DueMark dueAt={c.due_at} />
                     </p>
                     <p className="mt-1 text-lg font-semibold text-zinc-100">
-                      {c.patient_name} <DueMark dueAt={c.due_at} />
+                      {hideIdentity ? label : c.patient_name}
                     </p>
-                    <p className="mt-1 text-sm text-zinc-500">
-                      DOB: {formatDob(c.dob)}
-                    </p>
-                    {c.assigned_pathologist && (
+                    {!hideIdentity && (
+                      <p className="mt-1 text-sm text-zinc-500">
+                        DOB: {formatDob(c.dob)}
+                      </p>
+                    )}
+                    {c.assigned_pathologist && !hideIdentity && (
                       <p className="mt-2 text-xs text-zinc-400">
                         Assigned to {c.assigned_pathologist}
                       </p>
                     )}
                   </div>
-                  <span
-                    className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium",
-                      className
-                    )}
-                  >
-                    <Icon className="size-3.5" />
-                    {label}
-                  </span>
+                  {!hideIdentity && (
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium",
+                        className
+                      )}
+                    >
+                      <Icon className="size-3.5" />
+                      {label}
+                    </span>
+                  )}
                 </div>
               </Link>
             );
           })}
         </div>
+        ) : null}
+
+        <section className="mt-10" aria-labelledby="home-work-heading">
+          <div className="mb-4 flex items-end justify-between gap-3">
+            <div>
+              <h2 id="home-work-heading" className="text-lg font-semibold text-zinc-100">
+                Your work
+              </h2>
+              <p className="text-sm text-zinc-500">The next cases for this role. Late and urgent first.</p>
+            </div>
+            {work && (
+              <Link href={work.worklistHref} className="text-sm text-zinc-300 hover:text-white hover:underline">
+                {work.worklistLabel}
+              </Link>
+            )}
+          </div>
+
+          {workLoading || !work ? (
+            <p className="text-sm text-zinc-500">Loading your work…</p>
+          ) : (
+            <>
+              <div className="mb-4 grid grid-cols-3 gap-3">
+                {work.counts.map((count) => (
+                  <Link
+                    key={count.label}
+                    href={count.href}
+                    className="rounded-2xl border border-zinc-800/60 bg-white/5 px-4 py-4 transition-all hover:border-zinc-600 hover:bg-white/10"
+                  >
+                    <p className="text-xs uppercase tracking-wider text-zinc-500">{count.label}</p>
+                    <p className="mt-2 text-3xl font-semibold tracking-tight text-zinc-50">{count.value}</p>
+                  </Link>
+                ))}
+              </div>
+
+              <div className="space-y-3">
+                {work.items.length === 0 && (
+                  <p className="rounded-2xl border border-zinc-800/60 bg-white/5 px-5 py-4 text-sm text-zinc-500">
+                    Nothing is waiting for you.
+                  </p>
+                )}
+                {work.items.map((item) => {
+                  const { label, icon: Icon, className } = getStatusDisplay(item.status as CaseStatus);
+                  return (
+                    <Link
+                      key={item.id}
+                      href={item.href}
+                      className="block rounded-2xl border border-zinc-700/60 bg-white/5 p-5 transition-all hover:border-zinc-600 hover:bg-white/10 hover:shadow-lg"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-4">
+                        <div className="min-w-0 shrink">
+                          <p className="font-mono text-sm font-medium text-zinc-400">
+                            {item.id} <DueMark dueAt={item.due_at} />
+                          </p>
+                          <p className="mt-1 text-lg font-semibold text-zinc-100">
+                            {hideIdentity ? label : item.title}
+                          </p>
+                          {item.reason === "urgent" || item.reason === "held" ? (
+                            <p className="mt-1 text-sm text-zinc-500">{reasonLabel(item.reason)}</p>
+                          ) : null}
+                        </div>
+                        {!hideIdentity && (
+                          <span
+                            className={cn(
+                              "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium",
+                              className
+                            )}
+                          >
+                            <Icon className="size-3.5" />
+                            {label}
+                          </span>
+                        )}
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </section>
       </div>
     </div>
   );

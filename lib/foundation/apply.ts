@@ -1,6 +1,7 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "crypto";
 import { signedFileUrl } from "@/core/auth/file-link";
 import { assertTransition } from "@/core/domain/case-lifecycle";
+import { grossingFinishRefusal, unprocessedReason } from "@/core/domain/grossing-finish";
 import {
   can,
   defaultComplexity,
@@ -1106,7 +1107,17 @@ export function foundationView(db: LocalDatabase, view: string, query: URLSearch
   return [];
 }
 
-export function guardCaseUpdate(row: Row, patch: Row, actor: Actor | null): string | null {
+function grossingSpecimens(db: LocalDatabase, caseId: string) {
+  return db.specimens
+    .filter((specimen) => specimen.case_id === caseId)
+    .map((specimen) => ({
+      label: String(specimen.label ?? ""),
+      unprocessed_reason: unprocessedReason(specimen.unprocessed_reason),
+      blocks: db.blocks.filter((block) => block.specimen_id === specimen.id),
+    }));
+}
+
+export function guardCaseUpdate(row: Row, patch: Row, actor: Actor | null, db?: LocalDatabase): string | null {
   const nextStatus = patch.status ? String(patch.status) : null;
   if (nextStatus === "cancelled") {
     if (!actor || !can(actor.role, "signFinal")) return "Only a pathologist or an admin can cancel a case.";
@@ -1129,6 +1140,10 @@ export function guardCaseUpdate(row: Row, patch: Row, actor: Actor | null): stri
       } catch (error) {
         return error instanceof Error ? error.message : "Transition refused.";
       }
+    }
+    if (nextStatus === "macro_done" && db) {
+      const refused = grossingFinishRefusal(grossingSpecimens(db, String(row.id)));
+      if (refused) return refused;
     }
   }
   const locked = ["diagnosis_text", "clinical_info", "macroscopic_description", "immuno_text", "molecular_text"];

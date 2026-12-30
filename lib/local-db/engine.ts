@@ -1,3 +1,4 @@
+import { unprocessedReason } from "@/core/domain/grossing-finish";
 import { hidesPatientIdentity, isRole, notificationText } from "@/core/domain/foundation";
 import { guardCaseUpdate } from "@/lib/foundation/apply";
 
@@ -262,15 +263,35 @@ export function applyLocalOp(db: LocalDatabase, op: LocalOp): LocalResult {
         const actor = op.actor && isRole(op.actor.role)
           ? { id: op.actor.id, role: op.actor.role, name: op.actor.name }
           : null;
-        const refused = guardCaseUpdate(row, patch, actor);
+        const refused = guardCaseUpdate(row, patch, actor, db);
         if (refused) {
           return { data: null, error: { message: refused, details: null, hint: null, code: "42501" } };
         }
       }
     }
+    if (op.table === "specimens" && "unprocessed_reason" in patch) {
+      const reason = unprocessedReason(patch.unprocessed_reason);
+      if (!reason) {
+        return { data: null, error: { message: "A reason is required to mark a specimen not processed.", details: null, hint: null, code: "42501" } };
+      }
+      patch.unprocessed_reason = reason;
+    }
     for (const row of rows) {
       const previous = row.status ? String(row.status) : null;
       Object.assign(row, patch);
+      if (op.table === "specimens" && "unprocessed_reason" in patch) {
+        db.case_events.push({
+          id: crypto.randomUUID(),
+          case_id: row.case_id,
+          actor_id: op.actor?.id ?? null,
+          actor_role: op.actor?.role ?? null,
+          action: "unprocessed",
+          from_status: null,
+          to_status: null,
+          reason: `Specimen ${String(row.label ?? "")}: ${String(patch.unprocessed_reason)}`,
+          at: new Date().toISOString(),
+        });
+      }
       if (op.table === "cases" && patch.status && previous !== String(row.status)) {
         db.case_events.push({
           id: crypto.randomUUID(),
@@ -283,6 +304,31 @@ export function applyLocalOp(db: LocalDatabase, op: LocalOp): LocalResult {
           reason: patch.cancel_reason ?? null,
           at: new Date().toISOString(),
         });
+        if (row.status === "macro_done") {
+          for (const specimen of db.specimens.filter((item) => item.case_id === row.id)) {
+            const reason = unprocessedReason(specimen.unprocessed_reason);
+            const hasBlock = db.blocks.some((block) => block.specimen_id === specimen.id);
+            if (!reason || hasBlock) continue;
+            const already = db.case_events.some(
+              (event) =>
+                event.case_id === row.id &&
+                event.action === "unprocessed" &&
+                String(event.reason ?? "").includes(reason)
+            );
+            if (already) continue;
+            db.case_events.push({
+              id: crypto.randomUUID(),
+              case_id: row.id,
+              actor_id: op.actor?.id ?? null,
+              actor_role: op.actor?.role ?? null,
+              action: "unprocessed",
+              from_status: previous,
+              to_status: row.status,
+              reason: `Specimen ${String(specimen.label ?? "")}: ${reason}`,
+              at: new Date().toISOString(),
+            });
+          }
+        }
         if (row.status === "diagnosis_pending" && (row.priority === "urgent" || row.is_urgent)) {
           db.notifications.push({
             id: crypto.randomUUID(),

@@ -160,6 +160,82 @@ describe("phase 2 foundations", () => {
     expect(db.scans.some((row) => row.ok === false)).toBe(true);
   });
 
+  it("refuses to finish grossing when a specimen has no block", () => {
+    const db = emptyLocalDatabase();
+    db.cases.push({ id: "2026-0100", status: "registered" });
+    db.specimens.push({ id: "s-zero", case_id: "2026-0100", label: "A" });
+    const refused = applyLocalOp(db, op({
+      table: "cases",
+      action: "update",
+      actor: tech,
+      filters: [{ op: "eq", column: "id", value: "2026-0100" }],
+      payload: { status: "macro_done" },
+    }));
+    expect(refused.error).not.toBeNull();
+    expect(db.cases[0].status).toBe("registered");
+  });
+
+  it("finishes grossing when every specimen has a block", () => {
+    const db = emptyLocalDatabase();
+    db.cases.push({ id: "2026-0101", status: "registered" });
+    db.specimens.push({ id: "s-ok", case_id: "2026-0101", label: "A" });
+    db.blocks.push({ id: "b-ok", specimen_id: "s-ok", case_id: "2026-0101", label: "A1" });
+    const finished = applyLocalOp(db, op({
+      table: "cases",
+      action: "update",
+      actor: tech,
+      filters: [{ op: "eq", column: "id", value: "2026-0101" }],
+      payload: { status: "macro_done" },
+    }));
+    expect(finished.error).toBeNull();
+    expect(db.cases[0].status).toBe("macro_done");
+  });
+
+  it("finishes grossing when a zero-block specimen is marked not processed with a reason", () => {
+    const db = emptyLocalDatabase();
+    db.cases.push({ id: "2026-0102", status: "registered" });
+    db.specimens.push({ id: "s-a", case_id: "2026-0102", label: "A" });
+    db.specimens.push({
+      id: "s-b",
+      case_id: "2026-0102",
+      label: "B",
+      unprocessed_reason: "Container empty on receipt",
+    });
+    db.blocks.push({ id: "b-a", specimen_id: "s-a", case_id: "2026-0102", label: "A1" });
+    const finished = applyLocalOp(db, op({
+      table: "cases",
+      action: "update",
+      actor: tech,
+      filters: [{ op: "eq", column: "id", value: "2026-0102" }],
+      payload: { status: "macro_done" },
+    }));
+    expect(finished.error).toBeNull();
+    expect(db.cases[0].status).toBe("macro_done");
+    expect(db.case_events.some((row) => String(row.reason ?? "").includes("Container empty on receipt"))).toBe(true);
+  });
+
+  it("omits an unprocessed specimen from the prepared invoice", () => {
+    const db = emptyLocalDatabase();
+    ensureFoundation(db, now);
+    db.cases.push({ id: "2026-0103", status: "reported", created_at: now.toISOString() });
+    db.specimens.push({ id: "s-bill", case_id: "2026-0103", label: "A", description: "Breast core biopsy" });
+    db.specimens.push({
+      id: "s-skip",
+      case_id: "2026-0103",
+      label: "B",
+      description: "Not processed",
+      unprocessed_reason: "Tissue insufficient",
+    });
+    db.blocks.push({ id: "b-bill", specimen_id: "s-bill", case_id: "2026-0103", label: "A1" });
+    db.slides.push({ id: "sl-bill", block_id: "b-bill", stain_type: "HE", status: "ready" });
+    const invoice = applyFoundation(db, { action: "invoice", caseId: "2026-0103" }, secretary, now);
+    expect(invoice.ok).toBe(true);
+    if (!invoice.ok) return;
+    const lines = (invoice.data as { lines: { description: string }[] }).lines;
+    expect(lines.some((line) => line.description.includes("Specimen A"))).toBe(true);
+    expect(lines.some((line) => line.description.includes("Specimen B"))).toBe(false);
+  });
+
   it("refuses a jump from registered to reported", () => {
     const db = emptyLocalDatabase();
     db.cases.push({ id: "2026-0003", status: "registered" });

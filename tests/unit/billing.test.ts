@@ -35,4 +35,23 @@ describe("demo invoice", () => {
     expect(lines[0]!.description).toContain("Specimen A");
     expect(invoiceTotal(lines)).toBe(415);
   });
+
+  it("leaves a specimen with no block off the invoice", () => {
+    const lines = buildInvoiceLines([
+      {
+        label: "A",
+        description: "Breast core biopsy",
+        blocks: [{ slides: [{ stain_type: "HE" }] }],
+      },
+      {
+        label: "B",
+        description: "Sentinel node, not processed",
+        blocks: [],
+      },
+    ]);
+
+    expect(lines.some((line) => line.description.includes("Specimen B"))).toBe(false);
+    expect(lines.some((line) => line.description.includes("Specimen A"))).toBe(true);
+    expect(invoiceTotal(lines)).toBe(150);
+  });
 });

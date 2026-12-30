@@ -16,6 +16,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
@@ -24,6 +25,7 @@ import { refineMacroDescriptionAction } from "@/app/actions/ai-polish";
 import { ensureAiAccess } from "@/components/workflow/AiGate";
 import { isAiEnabled } from "@/core/ai/provider";
 import { organOf } from "@/core/domain/foundation";
+import { grossingFinishRefusal, unprocessedReason } from "@/core/domain/grossing-finish";
 import { TextBlockPicker } from "@/components/workflow/TextBlockPicker";
 import { GrossCamera } from "@/components/workflow/GrossCamera";
 import { JargonHints } from "@/components/workflow/JargonHints";
@@ -74,6 +76,7 @@ interface Specimen {
   id: string;
   label: string;
   qr_code_string?: string | null;
+  unprocessed_reason?: string | null;
   blocks?: Block[];
 }
 
@@ -238,6 +241,9 @@ export function MacroWorkspaceClient({
   const [savingMacro, setSavingMacro] = useState(false);
   const [printToast, setPrintToast] = useState(false);
   const [finishing, setFinishing] = useState(false);
+  const [finishError, setFinishError] = useState<string | null>(null);
+  const [unprocessedDrafts, setUnprocessedDrafts] = useState<Record<string, string>>({});
+  const [markingSpecimenId, setMarkingSpecimenId] = useState<string | null>(null);
   const [isPolishing, setIsPolishing] = useState(false);
   const [isReviewing, setIsReviewing] = useState(false);
   const [originalText, setOriginalText] = useState("");
@@ -460,14 +466,45 @@ export function MacroWorkspaceClient({
     );
   };
 
+  const handleMarkUnprocessed = async (specimenId: string) => {
+    const reason = unprocessedReason(unprocessedDrafts[specimenId]);
+    if (!reason) {
+      setFinishError("A reason is required to mark a specimen not processed.");
+      return;
+    }
+    setMarkingSpecimenId(specimenId);
+    const { error } = await supabase
+      .from("specimens")
+      .update({ unprocessed_reason: reason })
+      .eq("id", specimenId);
+    if (error) {
+      setFinishError(error.message);
+      setMarkingSpecimenId(null);
+      return;
+    }
+    setSpecimens((prev) =>
+      prev.map((specimen) =>
+        specimen.id === specimenId ? { ...specimen, unprocessed_reason: reason } : specimen
+      )
+    );
+    setFinishError(null);
+    setMarkingSpecimenId(null);
+  };
+
   const handleFinishCase = async () => {
+    const refused = grossingFinishRefusal(specimens);
+    if (refused) {
+      setFinishError(refused);
+      return;
+    }
     setFinishing(true);
+    setFinishError(null);
     const { error } = await supabase
       .from("cases")
       .update({ status: "macro_done" })
       .eq("id", caseId);
     if (error) {
-      console.error("Finish case error:", JSON.stringify(error, null, 2));
+      setFinishError(error.message);
       setFinishing(false);
       return;
     }
@@ -521,14 +558,21 @@ export function MacroWorkspaceClient({
             </span>
           </div>
         </div>
-        <Button
-          onClick={handleFinishCase}
-          disabled={finishing}
-          className="rounded-full bg-emerald-600 px-5 font-medium text-white hover:bg-emerald-500"
-        >
-          <CheckCircle className="mr-2 size-4" />
-          {finishing ? "Finishing..." : "Finish Case"}
-        </Button>
+        <div className="flex flex-col items-end gap-2">
+          <Button
+            onClick={handleFinishCase}
+            disabled={finishing}
+            className="rounded-full bg-emerald-600 px-5 font-medium text-white hover:bg-emerald-500"
+          >
+            <CheckCircle className="mr-2 size-4" />
+            {finishing ? "Finishing..." : "Finish Case"}
+          </Button>
+          {finishError && (
+            <p className="max-w-sm text-right text-xs text-amber-300" role="alert">
+              {finishError}
+            </p>
+          )}
+        </div>
       </header>
       <div className="shrink-0 border-b border-zinc-800 px-6 py-3">
         <GrossCamera caseId={caseId} specimens={specimens.map((specimen) => ({ id: specimen.id, label: specimen.label }))} />
@@ -607,9 +651,40 @@ export function MacroWorkspaceClient({
                           />
                         ))}
                         {(spec.blocks ?? []).length === 0 && (
-                          <span className="text-xs text-zinc-200">
-                            No blocks yet
-                          </span>
+                          <div className="space-y-2">
+                            <span className="text-xs text-zinc-200">
+                              No blocks yet
+                            </span>
+                            {unprocessedReason(spec.unprocessed_reason) ? (
+                              <p className="text-xs text-amber-300">
+                                Not processed: {unprocessedReason(spec.unprocessed_reason)}
+                              </p>
+                            ) : (
+                              <div className="flex flex-col gap-2">
+                                <Input
+                                  value={unprocessedDrafts[spec.id] ?? ""}
+                                  onChange={(event) =>
+                                    setUnprocessedDrafts((prev) => ({
+                                      ...prev,
+                                      [spec.id]: event.target.value,
+                                    }))
+                                  }
+                                  placeholder="Reason if this specimen is not processed"
+                                  className="h-8 border-zinc-600 bg-zinc-900 text-xs text-white"
+                                />
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={markingSpecimenId === spec.id}
+                                  className="h-8 rounded-full border-zinc-500 text-xs text-zinc-100"
+                                  onClick={() => void handleMarkUnprocessed(spec.id)}
+                                >
+                                  {markingSpecimenId === spec.id ? "Saving..." : "Mark not processed"}
+                                </Button>
+                              </div>
+                            )}
+                          </div>
                         )}
                       </div>
                     </div>
