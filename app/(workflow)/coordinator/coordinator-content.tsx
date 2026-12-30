@@ -73,6 +73,7 @@ export function CoordinatorContent() {
   const [reassignPathologist, setReassignPathologist] = useState<
     Record<string, string>
   >({});
+  const [suggestionReasons, setSuggestionReasons] = useState<Record<string, string>>({});
   const searchParams = useSearchParams();
   const view = (searchParams?.get("view") as "desk" | "analytics" | "explorer") || "desk";
   const [timePeriod, setTimePeriod] = useState<Period>("this_month");
@@ -161,6 +162,34 @@ export function CoordinatorContent() {
     [cases]
   );
 
+  const unassignedKey = unassignedCases.map((item) => item.id).join(",");
+
+  useEffect(() => {
+    const ids = unassignedKey ? unassignedKey.split(",") : [];
+    if (!usesFoundationApi() || ids.length === 0) {
+      return;
+    }
+    let ignore = false;
+    void Promise.all(
+      ids.map(async (caseId) => {
+        const response = await fetch("/api/foundation", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "suggest", caseId, apply: false }),
+        });
+        const body = await response.json().catch(() => ({}));
+        const reason = typeof body.reason === "string" ? body.reason : typeof body.data?.reason === "string" ? body.data.reason : "";
+        return [caseId, reason] as const;
+      })
+    ).then((rows) => {
+      if (ignore) return;
+      setSuggestionReasons(Object.fromEntries(rows.filter((row) => row[1])));
+    });
+    return () => {
+      ignore = true;
+    };
+  }, [unassignedKey]);
+
   const assignedCases = useMemo(
     () =>
       cases.filter(
@@ -247,7 +276,8 @@ export function CoordinatorContent() {
           body: JSON.stringify({ action: "suggest", caseId: item.id, apply: true }),
         });
         const body = await response.json();
-        if (body.data?.reason) reasons.push(`${item.id}: ${body.data.reason}`);
+        const reason = typeof body.reason === "string" ? body.reason : body.data?.reason;
+        if (reason) reasons.push(`${item.id}: ${reason}`);
       }
       await loadCases(true);
       setToast(reasons[0] ?? "No pathologist was available.");
@@ -477,6 +507,9 @@ export function CoordinatorContent() {
                           <p className="mt-0.5 text-sm text-zinc-400">
                             {c.specimen_type ?? "—"}
                           </p>
+                          {suggestionReasons[c.id] && (
+                            <p className="mt-1 text-xs text-amber-200">{suggestionReasons[c.id]}</p>
+                          )}
                         </div>
                         <div className="flex items-center gap-2">
                           <select

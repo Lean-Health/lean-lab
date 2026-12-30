@@ -65,9 +65,10 @@ export default async function MacroWorkspacePage({
     request_url: (rawCase.request_url as string | null) ?? null,
     specimen_type: (rawCase.specimen_type as string | null) ?? null,
     specimens: (Array.isArray(rawCase.specimens) ? rawCase.specimens : []).map(
-      (s: { id?: string; label?: string; description?: string; blocks?: unknown[] }) => ({
+      (s: { id?: string; label?: string; description?: string; unprocessed_reason?: string | null; blocks?: unknown[] }) => ({
         id: String(s.id ?? ""),
         label: String(s.label ?? ""),
+        unprocessed_reason: s.unprocessed_reason ?? null,
         blocks: (Array.isArray(s.blocks) ? (s.blocks as { id?: string; label?: string; specimen_id?: string; slides?: unknown[] }[]) : []).map((b) => ({
           id: String(b.id ?? ""),
           label: String(b.label ?? ""),

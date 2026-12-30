@@ -76,6 +76,7 @@ function slideBadgeClasses(stain: string): string {
 interface Specimen {
   id: string;
   label: string;
+  unprocessed_reason?: string | null;
   blocks: Block[];
 }
 
@@ -912,6 +913,11 @@ export function DiagnosisClient({
                           <p className="text-xs font-medium text-zinc-500">
                             Specimen {specimen.label}
                           </p>
+                          {specimen.unprocessed_reason?.trim() ? (
+                            <p className="text-xs text-amber-300">
+                              Not processed: {specimen.unprocessed_reason.trim()}
+                            </p>
+                          ) : null}
                           {(specimen.blocks ?? []).length > 0 ? (
                             (specimen.blocks ?? []).map((block) => (
                               <div

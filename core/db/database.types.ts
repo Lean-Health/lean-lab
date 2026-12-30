@@ -242,6 +242,7 @@ export type Database = {
           id: string;
           label: string;
           qr_code_string: string | null;
+          unprocessed_reason?: string | null;
         };
         Insert: {
           case_id: string;
@@ -250,6 +251,7 @@ export type Database = {
           id?: string;
           label: string;
           qr_code_string?: string | null;
+          unprocessed_reason?: string | null;
         };
         Update: {
           case_id?: string;
@@ -258,6 +260,7 @@ export type Database = {
           id?: string;
           label?: string;
           qr_code_string?: string | null;
+          unprocessed_reason?: string | null;
         };
         Relationships: [
           {

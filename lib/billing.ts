@@ -53,9 +53,10 @@ export function buildInvoiceLines(
   book: PriceBook = DEMO_PRICE_LIST
 ): InvoiceLine[] {
   const lines: InvoiceLine[] = [];
-  const sorted = [...specimens].sort((a, b) => a.label.localeCompare(b.label));
+  const billable = specimens.filter((specimen) => (specimen.blocks ?? []).length > 0);
+  const sorted = [...billable].sort((a, b) => a.label.localeCompare(b.label));
 
-  if (sorted.length === 0) {
+  if (specimens.length === 0) {
     lines.push({
       description: "Surgical pathology examination",
       quantity: 1,
